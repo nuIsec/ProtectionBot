@@ -1,0 +1,28 @@
+# Deny HTTP access to sensitive files and internal directories
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    <FilesMatch "^(\.env|\.env\.example|\.gitignore|\.htaccess|composer\.json|composer\.lock|migrate\.php|cron\.php|LICENSE|README\.md|RESEARCH\.md)$">
+        Require all denied
+    </FilesMatch>
+    <FilesMatch "\.(sql|log|md|sh|mjs|ts|tsx|json)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+    <FilesMatch "^(\.env|\.env\.example|\.gitignore|\.htaccess|composer\.json|composer\.lock|migrate\.php|cron\.php|LICENSE|README\.md|RESEARCH\.md)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+    <FilesMatch "\.(sql|log|md|sh|mjs|ts|tsx|json)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>
+
+# Block direct access to internal PHP directories
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(app|config|database|languages|storage|vendor|tests)/ - [F,L]
+</IfModule>

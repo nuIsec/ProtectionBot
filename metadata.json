@@ -1,0 +1,6 @@
+{
+  "name": "Sentinel AI Guard — PHP Telegram Bot",
+  "description": "Production PHP 8.2+ Telegram group management and AI protection bot with a Telegram-only inline administration panel, MySQL/MariaDB migrations, 5 languages (Arabic default), modular protection center, and Gemini/Groq/OpenRouter integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

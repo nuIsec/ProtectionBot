@@ -1,0 +1,1439 @@
+Build an Advanced Telegram Group Management & AI Protection Bot — PHP
+
+1. Project Mission
+
+I want you to research, design, and build a professional, production-ready Telegram group management and protection bot inspired by @GroupHelpBot, with significantly more advanced moderation capabilities, modular protection systems, and deeply integrated AI-powered administration.
+
+Telegram bot reference: https://t.me/GroupHelpBot
+
+Your task is not simply to create a basic Telegram moderation bot. I want a complete, sophisticated system with an extensive administration panel operating entirely inside Telegram.
+
+The finished project must be written in PHP, use MySQL/MariaDB, support Telegram Webhooks, and provide a clean, interactive, multilingual experience.
+
+Non-negotiable requirements
+
+- PHP must be the primary programming language.
+- All bot administration must happen inside Telegram.
+- Absolutely NO web-based admin dashboard.
+- NO website UI, frontend dashboard, React dashboard, or external control panel.
+- The bot must have a modular architecture.
+- Every protection system must have its own category and configuration interface.
+- AI integration must be a first-class feature.
+- Every group must have independent settings.
+- All important settings must be configurable through Telegram inline buttons.
+- The default language must be Arabic.
+- The interface must support Arabic, English, Spanish, Chinese, and Russian.
+
+Do not omit features because the project is large. Implement them in organized phases while preserving the complete architecture.
+
+---
+
+2. Research @GroupHelpBot Before Development
+
+Before writing code, investigate the original bot thoroughly.
+
+Reference:
+https://t.me/GroupHelpBot
+
+Also research GitHub repositories related to:
+
+- GroupHelpBot.
+- LibreGroupHelp.
+- Telegram group administration bots.
+- Telegram moderation bots.
+- PHP Telegram bots.
+- Telegram CAPTCHA and verification systems.
+- Telegram AI moderation systems.
+- Telegram inline administration panels.
+
+Inspect:
+
+- Publicly available commands.
+- Welcome and goodbye systems.
+- Group configuration menus.
+- Member verification.
+- CAPTCHA options.
+- Anti-spam systems.
+- Anti-flood systems.
+- Link protection.
+- Media protection.
+- User moderation.
+- Warning systems.
+- Admin permissions.
+- Logging systems.
+- Group-specific configurations.
+- Language systems.
+- Administrative workflows.
+
+Investigate the actual Telegram interface wherever accessible.
+
+Do not claim to have discovered inaccessible private features. Clearly distinguish verified features from inferred or proposed functionality.
+
+GitHub source-code research
+
+Search for reusable PHP projects with:
+
+- Existing Telegram inline administration panels.
+- MySQL/MariaDB support.
+- Modular protection systems.
+- CAPTCHA implementations.
+- Group moderation.
+- Webhook handling.
+- Permission management.
+- Multilingual interfaces.
+- AI integrations.
+
+Investigate these starting points:
+
+1. https://github.com/ildrm/telegram-manage-group-bot
+2. https://github.com/php-telegram-bot/core
+3. https://github.com/morpheusadam/TeleGuard
+4. https://github.com/Sp3rick/GroupHelp
+5. https://github.com/Newwayhome/grouphelpbot-tg-telegram
+
+These are research candidates, not mandatory dependencies.
+
+Repository selection rules
+
+Before selecting a repository:
+
+1. Inspect its complete directory structure.
+2. Read its README and installation instructions.
+3. Inspect its license.
+4. Check whether its code is actually PHP.
+5. Inspect its existing administration interface.
+6. Inspect its database schema.
+7. Determine whether its code is maintained and usable.
+8. Check whether its dependencies are compatible with the target hosting environment.
+
+Important: I specifically want an existing Telegram administration panel that can be reused directly if a suitable implementation exists.
+
+If a suitable panel is found, integrate and adapt it instead of unnecessarily recreating everything.
+
+If no suitable Telegram-native panel exists, build a complete inline-keyboard administration system from scratch.
+
+Never introduce a web dashboard just because an existing repository includes one.
+
+Respect open-source licenses and attribution requirements. Never copy proprietary branding, private source code, or inaccessible implementation details.
+
+---
+
+3. Technology Stack
+
+Use a stable PHP architecture.
+
+Preferred technologies:
+
+- PHP 8.2+.
+- MySQL or MariaDB.
+- PDO with prepared statements.
+- Composer for dependency management.
+- Telegram Bot API.
+- Telegram Webhooks.
+- Dotenv for environment configuration.
+- cURL for HTTP requests.
+- Modular PHP classes and services.
+
+Avoid unnecessary frameworks or frontend build systems.
+
+The application must work on conventional PHP hosting with HTTPS support.
+
+The project must not require Node.js, Python, Docker, or a separate web frontend to operate.
+
+---
+
+4. Telegram-Only Administration Interface
+
+This is one of the most important requirements.
+
+The complete administration experience must exist inside Telegram.
+
+There must be no external website dashboard.
+
+Main interface
+
+When the owner or an authorized administrator opens the bot privately, display a professional interactive menu.
+
+The interface must include:
+
+- Bot overview.
+- Managed groups.
+- Protection settings.
+- AI management.
+- User management.
+- Group administration.
+- Languages.
+- Logs and statistics.
+- Bot configuration.
+- Help and documentation.
+
+Use Telegram InlineKeyboardMarkup for all interactive controls.
+
+Interface appearance
+
+I want a clean, compact, professional Telegram interface.
+
+- Minimal unnecessary messages.
+- Well-organized buttons.
+- Consistent icons and labels.
+- Clear navigation.
+- Back buttons.
+- Pagination when necessary.
+- Confirmation buttons for destructive actions.
+- Edit existing messages instead of constantly sending new ones.
+
+Regarding transparent buttons: Use native Telegram inline buttons with a clean, minimal appearance. Do not attempt to simulate unsupported transparency through external HTML or CSS. Button appearance is controlled by Telegram clients.
+
+Navigation example
+
+Main Menu:
+
+- Groups Management
+- Protection Center
+- AI Management
+- Users Management
+- Statistics
+- Language Settings
+- Bot Settings
+
+Protection Center:
+
+- CAPTCHA Protection
+- Anti-Spam Protection
+- Anti-Flood Protection
+- Anti-Raid Protection
+- Link Protection
+- Media Protection
+- Profanity Protection
+- Account Protection
+- Permissions Protection
+- Advanced Protection
+
+Each category must open its own configuration menu.
+
+Never place every protection option into one enormous menu.
+
+---
+
+5. Critical Rule: No /start or Commands in Groups
+
+This requirement is mandatory.
+
+Neither ordinary users nor group administrators should be able to use "/start" or other bot commands to display unwanted information inside groups.
+
+Requirements:
+
+- Do not send welcome panels in groups in response to "/start".
+- Do not display bot information or administrative menus inside groups.
+- Do not expose configuration controls to ordinary group members.
+- Do not respond to unknown slash commands in groups.
+- Delete recognized bot command messages when appropriate and permitted.
+- Keep all administrative interactions in private bot conversations.
+- Use callback buttons for navigation and configuration.
+
+The private administration interface should use Telegram buttons rather than requiring users to remember slash commands.
+
+The bot must still process legitimate Telegram updates internally.
+
+Do not accidentally disable ordinary group moderation because commands are suppressed.
+
+---
+
+6. Multilingual System
+
+Implement a complete translation architecture.
+
+Supported languages:
+
+1. Arabic — DEFAULT.
+2. English.
+3. Spanish.
+4. Chinese (Simplified).
+5. Russian.
+
+Requirements:
+
+- Every menu must be translated.
+- Every inline button must be translated.
+- All warnings must be translated.
+- All moderation confirmations must be translated.
+- CAPTCHA messages must be translated.
+- AI responses must respect the selected language.
+- All group messages must support independent language settings.
+- Each user must be able to select their private interface language.
+
+Arabic must support RTL-friendly message formatting.
+
+Store translations in organized language files rather than hardcoding text throughout the application.
+
+Example:
+
+"/languages/ar.php"
+
+"/languages/en.php"
+
+"/languages/es.php"
+
+"/languages/zh.php"
+
+"/languages/ru.php"
+
+Allow each group to use a different language.
+
+---
+
+7. Advanced Modular Protection Center
+
+Build an extensive protection system.
+
+Each protection category must be independent, with its own settings, switches, configuration screens, and status indicators.
+
+The administrator must be able to enable or disable individual protections without affecting unrelated protections.
+
+7.1 CAPTCHA & Join Verification
+
+Create a dedicated CAPTCHA category.
+
+It must contain several verification methods:
+
+- Mathematical CAPTCHA.
+- Random-number CAPTCHA.
+- Text CAPTCHA.
+- Button-based CAPTCHA.
+- Multiple-choice CAPTCHA.
+- Custom-question CAPTCHA.
+- Time-limited verification.
+- Verification retry limits.
+- Automatic removal of unverified members.
+- Temporary restrictions for unverified members.
+- Verification expiration.
+- Custom verification messages.
+
+Additional options:
+
+- Enable or disable CAPTCHA.
+- Select the CAPTCHA type.
+- Configure the verification timeout.
+- Configure maximum attempts.
+- Configure automatic kick behavior.
+- Configure temporary mute behavior.
+- Configure verification button labels.
+- Configure verification messages.
+- Configure trusted-user exemptions.
+
+New members must remain restricted until successfully verified when this behavior is enabled.
+
+7.2 Anti-Spam Protection
+
+Include:
+
+- Repeated-message detection.
+- Duplicate-message detection.
+- Advertisement detection.
+- Suspicious account behavior.
+- Spam-link detection.
+- Unwanted promotional content.
+- Repeated forwarding detection.
+- Configurable spam thresholds.
+- Progressive moderation.
+
+7.3 Anti-Flood Protection
+
+Include:
+
+- Message frequency limits.
+- Configurable message-per-time-window thresholds.
+- Repeated character detection.
+- Excessive emoji detection.
+- Repeated media detection.
+- Message burst detection.
+- Automatic deletion.
+- Progressive temporary muting.
+
+All thresholds must be configurable.
+
+7.4 Anti-Raid Protection
+
+Include:
+
+- Mass-join detection.
+- Suspicious joining patterns.
+- Temporary join restrictions.
+- Automatic protection mode.
+- CAPTCHA escalation.
+- Emergency lockdown.
+- Configurable recovery period.
+
+7.5 Link Protection
+
+Create independent settings for:
+
+- External website links.
+- Telegram invitation links.
+- Telegram channel links.
+- Other group links.
+- URL shorteners.
+- Suspicious redirects.
+- Domain allowlists.
+- Domain blocklists.
+- User-specific exceptions.
+
+Administrators must be able to configure exactly which links are allowed.
+
+7.6 Media Protection
+
+Provide separate controls for:
+
+- Photos.
+- Videos.
+- GIFs and animations.
+- Stickers.
+- Documents.
+- Audio files.
+- Voice messages.
+- Video messages.
+- Contact cards.
+- Location sharing.
+- Polls.
+
+Allow administrators to enable or disable each category independently.
+
+Additional options:
+
+- Block media from new members.
+- Restrict media during verification.
+- Allow specific media types.
+- Configure automatic deletion.
+
+7.7 Profanity and Inappropriate Content
+
+Include:
+
+- Custom banned words.
+- Multiple banned-word lists.
+- Arabic profanity detection.
+- English profanity detection.
+- Spanish profanity detection.
+- Russian profanity detection.
+- Chinese profanity detection.
+- Common obfuscation detection.
+- Repeated-character normalization.
+- Configurable warnings.
+- Automatic deletion.
+- Progressive mute and ban policies.
+
+Administrators must be able to add, edit, and remove banned words through Telegram buttons.
+
+7.8 Additional Protection Categories
+
+Implement additional modular systems:
+
+- Username and account restrictions.
+- Suspicious account detection.
+- Forwarded-message restrictions.
+- Unwanted bot detection.
+- Unauthorized invitation protection.
+- Service-message cleanup.
+- Custom keyword filtering.
+- Mention-spam protection.
+- Excessive tagging protection.
+- Poll protection.
+- Group impersonation protection.
+- New-member restrictions.
+- Custom automatic moderation rules.
+
+Every protection must have its own independent configuration.
+
+---
+
+8. Advanced AI Integration
+
+AI must be deeply integrated into the bot.
+
+The system must support multiple providers.
+
+Initial providers:
+
+- Google Gemini.
+- Groq.
+- OpenRouter.
+
+Use their official APIs and support their currently available models.
+
+Do not hardcode obsolete model identifiers.
+
+8.1 User-Owned API Tokens
+
+Every user must be able to manage their own AI API credentials.
+
+Inside the private bot conversation, provide:
+
+- Add API key.
+- View configured providers.
+- Test API key.
+- Select preferred provider.
+- Select preferred model.
+- Add multiple API keys.
+- Delete an API key.
+- Disable an API key.
+- Set a default provider.
+- Configure fallback providers.
+
+For example, a user could configure:
+
+- Two Gemini API keys.
+- Two Groq API keys.
+- Three OpenRouter API keys.
+
+Every credential must be independently manageable.
+
+Security requirements
+
+- Never display complete API keys after saving.
+- Encrypt API keys at rest.
+- Never log API keys.
+- Never expose one user's credentials to another user.
+- Never expose credentials in group messages.
+- Provide immediate deletion.
+- Validate keys before activation.
+- Apply provider-specific rate limits.
+
+A user's AI credentials must remain private and must not be shared automatically with other users.
+
+8.2 AI Group Assignment
+
+Administrators must be able to choose which groups use AI.
+
+Provide buttons for:
+
+- Enable AI for a group.
+- Disable AI for a group.
+- Select an AI provider.
+- Select an AI model.
+- Select an authorized AI key owner.
+- Configure moderation behavior.
+- Configure AI permissions.
+- Configure AI response language.
+
+AI must be independently configurable for each group.
+
+8.3 AI Permission Modes
+
+Provide these modes:
+
+Mode A — Autonomous AI Moderation
+
+AI automatically analyzes group messages and applies enabled moderation rules.
+
+Mode B — Admin-Requested AI
+
+AI only processes moderation requests from authorized administrators.
+
+Mode C — Selected Moderators
+
+Only administrators and moderators explicitly authorized by the group owner can request AI actions.
+
+Mode D — Hybrid Mode
+
+AI automatically moderates enabled content categories while authorized administrators can also issue natural-language moderation instructions.
+
+The administrator must be able to switch between these modes through buttons.
+
+---
+
+9. AI-Powered Automatic Moderation
+
+AI must analyze messages according to each group's configured moderation policy.
+
+Example:
+
+A user sends an insulting message.
+
+AI identifies the content as prohibited.
+
+The bot:
+
+1. Deletes the offending message.
+2. Sends a warning in the group's configured language.
+3. Records the moderation event.
+4. Tracks the user's violations.
+5. Applies the configured punishment if the user repeats the violation.
+
+Example warning:
+
+"You have used inappropriate language. Please do not repeat this behavior, otherwise you may receive a temporary mute."
+
+The administrator must configure:
+
+- Which categories AI should moderate.
+- Whether messages should be deleted.
+- Whether warnings should be sent.
+- Maximum warnings.
+- Temporary mute duration.
+- Ban thresholds.
+- Exempted users.
+- Exempted administrators.
+
+AI must not automatically punish users for ambiguous or harmless messages.
+
+Use confidence thresholds and conservative moderation policies.
+
+When confidence is insufficient, escalate the case to an authorized administrator instead of taking an irreversible action.
+
+---
+
+10. Natural-Language AI Moderation Commands
+
+This is a particularly important feature.
+
+Administrators must be able to communicate naturally with AI by replying to a user's message.
+
+The administrator can reply to a message and write instructions such as:
+
+- "Mute him."
+- "Mute him for one hour."
+- "Ban this user."
+- "Delete this message."
+- "Warn this user."
+- "Remove his permission to send links."
+- "Unmute him."
+- "Stop this user from sending photos."
+
+The AI must understand the instruction and identify the replied-to user.
+
+10.1 Language Independence
+
+Commands must work in Arabic, English, Spanish, Chinese, and Russian.
+
+The AI must understand the language used by the administrator.
+
+For example:
+
+Arabic:
+"اكتمه ساعة"
+
+English:
+"Mute him for one hour."
+
+Spanish:
+"Siléncialo durante una hora."
+
+The action must be identical regardless of language.
+
+10.2 Special Reply Workflow
+
+When an administrator replies to an offending user's message and writes an AI moderation instruction:
+
+1. Identify the replied-to message.
+2. Verify the administrator's identity and permissions.
+3. Interpret the requested action.
+4. Validate the action against the group's moderation configuration.
+5. Execute the permitted action.
+6. Delete the administrator's AI instruction message when configured.
+7. Delete the targeted user message when requested or required by policy.
+8. Send a short confirmation.
+
+Example:
+
+Administrator replies to a user's message:
+
+"اكتمه يا AI"
+
+The AI understands that the administrator wants the replied-to user muted.
+
+The bot deletes the relevant messages when the configured workflow requires it and replies:
+
+"تمام يا باشا."
+
+However, the confirmation must be generated in the same language used by the administrator.
+
+Do not hardcode Arabic confirmations for every language.
+
+10.3 Temporary Moderation Duration
+
+Support:
+
+- 1 minute.
+- 5 minutes.
+- 10 minutes.
+- 30 minutes.
+- 1 hour.
+- 2 hours.
+- 6 hours.
+- 12 hours.
+- 24 hours.
+- Custom durations.
+
+If the administrator writes:
+
+"Mute him for one hour."
+
+The mute expiration timestamp must be calculated from the time the administrator issued the instruction, not from the time an asynchronous worker eventually processes it.
+
+Persist the moderation action and its expiration time.
+
+Use reliable scheduled processing to restore permissions when the duration expires.
+
+---
+
+11. AI Security and Permission Boundaries
+
+This is a critical security requirement.
+
+AI must NEVER become an unrestricted administrator.
+
+AI must not be able to:
+
+- Execute arbitrary server commands.
+- Access the hosting environment.
+- Read ".env" files.
+- Access database credentials.
+- Change bot ownership.
+- Promote itself to administrator.
+- Modify unrelated groups.
+- Execute actions outside the current group.
+- Access another group's private data.
+- Override Telegram administrator permissions.
+- Bypass the application's permission system.
+
+AI must only execute a predefined set of approved actions.
+
+Mandatory action validation
+
+Every AI-generated moderation action must pass through a deterministic authorization layer.
+
+The validation process must check:
+
+1. The requesting user's Telegram ID.
+2. Their actual Telegram administrator status.
+3. Their configured bot-level permissions.
+4. The current group ID.
+5. The target user's ID.
+6. The requested action.
+7. The group's enabled moderation policies.
+8. The bot's actual Telegram permissions.
+
+Never trust AI-generated JSON or natural-language output directly.
+
+Parse AI responses into a strict structured schema.
+
+Validate every parameter before execution.
+
+AI must not be able to elevate permissions by interpreting an administrator's message as authorization to perform unrelated operations.
+
+Only authorized users may modify group configurations.
+
+---
+
+12. Private AI Assistant for Group Configuration
+
+The bot must provide a private AI assistant.
+
+An administrator can privately tell the bot what they want to change.
+
+Examples:
+
+"I don't want anyone to send photos in my group."
+
+"Block links from outside Telegram."
+
+"Prevent new members from sending videos."
+
+"Enable CAPTCHA for new members."
+
+The AI should understand the request and respond with interactive Telegram buttons.
+
+Example:
+
+"Which group would you like to modify?"
+
+Buttons:
+
+- Group A
+- Group B
+- Group C
+
+After selecting a group, AI should show the relevant configuration.
+
+Example:
+
+"You want to prevent members from sending photos. Should I enable photo protection?"
+
+Buttons:
+
+- Enable Photo Protection
+- Cancel
+
+The administrator confirms the change.
+
+The system must execute the configuration update only after authorization and confirmation.
+
+The AI must never guess which group should be modified when multiple groups are available.
+
+---
+
+13. Group-Specific AI Personalities and Rules
+
+Each group must have independent AI settings.
+
+Allow administrators to configure:
+
+- AI personality.
+- Moderation strictness.
+- Allowed discussion topics.
+- Prohibited content.
+- Custom group rules.
+- Warning style.
+- Response language.
+- Automatic moderation categories.
+- AI activation status.
+- Authorized AI users.
+
+AI must understand the group's rules without allowing ordinary members to modify those rules through prompt injection.
+
+Messages from group members must always be treated as untrusted input.
+
+---
+
+14. User and Administrator Management
+
+Implement a complete Telegram-native user management system.
+
+Features:
+
+- Group administrators.
+- Authorized moderators.
+- Bot owners.
+- Global super administrators.
+- Custom moderator permissions.
+- Restricted users.
+- Banned users.
+- Trusted users.
+- Exempted users.
+
+Support moderation actions:
+
+- Warn.
+- Remove warning.
+- Mute.
+- Temporary mute.
+- Unmute.
+- Ban.
+- Temporary ban.
+- Unban.
+- Kick.
+- Delete message.
+
+Display user information through private administration menus.
+
+Include moderation history and warning history.
+
+The bot must verify real Telegram administrator status using Telegram API methods.
+
+Never rely exclusively on usernames or unverified user-supplied information.
+
+---
+
+15. Welcome and Goodbye System
+
+Provide a dedicated welcome and goodbye configuration category.
+
+Features:
+
+- Custom welcome messages.
+- Custom goodbye messages.
+- User mention support.
+- Group name variables.
+- Member count variables.
+- Custom inline buttons.
+- Optional media.
+- Multiple language templates.
+- Welcome message cleanup.
+- New-member restrictions.
+- Welcome CAPTCHA integration.
+
+Allow group administrators to configure everything through Telegram.
+
+---
+
+16. Logging and Statistics
+
+Create a dedicated logging and statistics section.
+
+Track:
+
+- Deleted messages.
+- Warnings.
+- Mutes.
+- Bans.
+- Kicks.
+- CAPTCHA results.
+- Anti-spam events.
+- Anti-flood events.
+- AI moderation decisions.
+- Administrator actions.
+- Configuration changes.
+- API errors.
+
+Allow administrators to configure a private moderation log channel.
+
+Never expose private API credentials or sensitive user information in logs.
+
+Provide statistics through Telegram:
+
+- Total managed groups.
+- Total monitored users.
+- Messages processed.
+- Messages deleted.
+- Total warnings.
+- Total mutes.
+- Total bans.
+- AI moderation statistics.
+- Protection activity.
+
+---
+
+17. Database Architecture
+
+Use MySQL/MariaDB with a properly normalized schema.
+
+Create migrations for all tables.
+
+At minimum, consider:
+
+- users
+- groups
+- group_admins
+- group_moderators
+- group_settings
+- protection_settings
+- captcha_settings
+- ai_settings
+- ai_providers
+- ai_api_keys
+- ai_group_assignments
+- ai_permissions
+- ai_moderation_logs
+- moderation_actions
+- user_warnings
+- user_mutes
+- user_bans
+- banned_words
+- allowed_domains
+- blocked_domains
+- welcome_settings
+- goodbye_settings
+- custom_rules
+- message_logs
+- audit_logs
+- webhook_logs
+- scheduled_tasks
+- translations
+- bot_settings
+
+Add appropriate indexes, unique constraints, foreign keys where suitable, and timestamps.
+
+Use transactions for operations involving multiple database changes.
+
+Support independent settings for every group.
+
+Do not store all settings in one unstructured database field.
+
+---
+
+18. Environment Configuration (.env)
+
+The project must have a complete ".env.example" file.
+
+All essential configuration must be loaded from ".env".
+
+Example:
+
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://example.com
+
+BOT_TOKEN=
+BOT_USERNAME=
+
+SUPER_ADMIN_IDS=
+
+WEBHOOK_URL=https://example.com/webhook.php
+WEBHOOK_SECRET=
+
+DB_HOST=localhost
+DB_PORT=3306
+DB_DATABASE=
+DB_USERNAME=
+DB_PASSWORD=
+DB_CHARSET=utf8mb4
+
+APP_KEY=
+
+AI_DEFAULT_PROVIDER=gemini
+
+GEMINI_ENABLED=true
+GROQ_ENABLED=true
+OPENROUTER_ENABLED=true
+
+LOG_LEVEL=warning
+TIMEZONE=Africa/Cairo
+
+Add any additional required settings.
+
+Requirements:
+
+- Never hardcode secrets.
+- Never commit ".env".
+- Include ".env.example".
+- Validate required environment variables.
+- Provide helpful configuration errors.
+- Protect ".env" from public HTTP access.
+- Do not expose secrets through Telegram responses.
+
+User-owned AI API keys must be stored separately in encrypted database records rather than placed in the global ".env" file.
+
+---
+
+19. Installation and Startup Commands
+
+I specifically require the following startup workflow.
+
+Step 1: Database migration
+
+The administrator runs:
+
+php migrate.php
+
+This must:
+
+- Load ".env".
+- Connect to MySQL/MariaDB.
+- Create the database tables if they do not exist.
+- Apply pending migrations.
+- Record migration versions.
+- Avoid duplicate table creation.
+- Preserve existing data.
+- Display clear success or failure messages.
+
+The migration system must be safe to run multiple times.
+
+Step 2: Automatic Telegram Webhook Setup
+
+The administrator runs:
+
+php webhook.php
+
+This script must:
+
+1. Load ".env".
+2. Read "BOT_TOKEN".
+3. Read "WEBHOOK_URL".
+4. Read "WEBHOOK_SECRET".
+5. Validate the configuration.
+6. Automatically register the webhook using Telegram's "setWebhook" method.
+7. Set the secret token.
+8. Configure allowed update types.
+9. Check the Telegram API response.
+10. Verify the registered webhook using "getWebhookInfo".
+11. Display the resulting webhook status.
+
+The script must not require manually editing webhook URLs in PHP source files.
+
+If the webhook is already correctly configured, report that it is active.
+
+If registration fails, display a useful error.
+
+Do not print the bot token or webhook secret.
+
+Step 3: Webhook Endpoint
+
+The project must include:
+
+webhook.php
+
+This is the actual Telegram update endpoint.
+
+It must:
+
+- Validate Telegram's secret-token header.
+- Reject unauthorized requests.
+- Parse incoming JSON updates.
+- Prevent duplicate update processing.
+- Handle Telegram callback queries.
+- Handle private messages.
+- Handle group messages.
+- Handle membership updates.
+- Dispatch updates to the correct modules.
+- Return a valid HTTP response quickly.
+
+Do not confuse webhook registration with webhook update processing.
+
+The same endpoint can support both registration from the CLI and HTTP update handling only if the implementation safely distinguishes CLI execution from incoming HTTP requests. Prefer a dedicated registration script and a clearly defined HTTP handler within the same file if necessary.
+
+Never allow an unauthenticated HTTP request to register, modify, or delete the webhook.
+
+---
+
+20. Recommended Project Structure
+
+Build a modular project similar to:
+
+telegram-group-bot/
+│
+├── app/
+│   ├── Core/
+│   ├── Telegram/
+│   ├── Database/
+│   ├── Middleware/
+│   ├── Security/
+│   │
+│   ├── Handlers/
+│   │   ├── PrivateHandler.php
+│   │   ├── GroupHandler.php
+│   │   ├── CallbackHandler.php
+│   │   └── MembershipHandler.php
+│   │
+│   ├── Admin/
+│   │   ├── AdminPanel.php
+│   │   ├── GroupPanel.php
+│   │   └── UserManagement.php
+│   │
+│   ├── Protection/
+│   │   ├── Captcha/
+│   │   ├── AntiSpam/
+│   │   ├── AntiFlood/
+│   │   ├── AntiRaid/
+│   │   ├── LinkProtection/
+│   │   ├── MediaProtection/
+│   │   ├── Profanity/
+│   │   └── Advanced/
+│   │
+│   ├── AI/
+│   │   ├── AIManager.php
+│   │   ├── Providers/
+│   │   ├── ModerationEngine.php
+│   │   ├── ActionParser.php
+│   │   ├── PermissionValidator.php
+│   │   └── ContextManager.php
+│   │
+│   ├── Moderation/
+│   ├── Languages/
+│   ├── Logging/
+│   └── Services/
+│
+├── database/
+│   ├── migrations/
+│   └── schema/
+│
+├── languages/
+│   ├── ar.php
+│   ├── en.php
+│   ├── es.php
+│   ├── zh.php
+│   └── ru.php
+│
+├── config/
+├── storage/
+│   ├── logs/
+│   └── cache/
+│
+├── vendor/
+│
+├── .env
+├── .env.example
+├── .gitignore
+├── composer.json
+├── migrate.php
+├── webhook.php
+├── README.md
+└── LICENSE
+
+You may improve this architecture when necessary.
+
+Each protection category must be independently maintainable and extensible.
+
+---
+
+21. Telegram API Requirements
+
+Use official Telegram Bot API methods.
+
+Important methods include:
+
+- setWebhook
+- getWebhookInfo
+- getMe
+- getChat
+- getChatMember
+- getChatAdministrators
+- restrictChatMember
+- promoteChatMember
+- banChatMember
+- unbanChatMember
+- deleteMessage
+- sendMessage
+- editMessageText
+- answerCallbackQuery
+- setMyCommands
+- getChatMemberCount
+
+Use only methods supported by the actual Telegram Bot API version.
+
+Respect Telegram permissions and API limitations.
+
+The bot must detect missing administrative permissions and inform the group owner through private messages.
+
+---
+
+22. Reliability and Performance
+
+The bot must be designed for multiple groups and potentially large numbers of users.
+
+Requirements:
+
+- Efficient database queries.
+- Proper indexing.
+- Webhook idempotency.
+- API rate-limit handling.
+- Retry policies.
+- Timeout handling.
+- Safe exception handling.
+- Structured logs.
+- Scheduled moderation expiration.
+- Cleanup of expired records.
+- Caching where appropriate.
+- Protection against duplicate actions.
+- Graceful handling of AI provider outages.
+
+AI calls must not block critical webhook processing indefinitely.
+
+Use a reliable background processing mechanism for scheduled tasks and expensive operations.
+
+Provide an executable worker or cron-compatible task runner if required by the hosting environment.
+
+Do not assume that PHP scripts remain running permanently on shared hosting.
+
+---
+
+23. Security Requirements
+
+Implement production-grade security.
+
+- Prepared SQL statements.
+- Input validation.
+- Output escaping.
+- Webhook secret verification.
+- Encrypted AI credentials.
+- Strict administrator authorization.
+- Callback ownership validation.
+- Protection against callback replay.
+- Rate limiting.
+- Safe error handling.
+- Secure session and conversation state.
+- Group isolation.
+- User data isolation.
+- Protection against prompt injection.
+- No arbitrary AI tool execution.
+- No exposed secrets.
+- Audit logging.
+
+Never allow an ordinary member to execute moderation actions by sending a fake administrator instruction.
+
+Always verify the real Telegram identity and current group permissions.
+
+---
+
+24. Testing and Quality Assurance
+
+Do not consider the project complete merely because PHP files have been generated.
+
+Test:
+
+1. Database migration.
+2. Webhook registration.
+3. Webhook secret verification.
+4. Private administration menus.
+5. Group update processing.
+6. Suppression of unwanted group commands.
+7. Arabic menus.
+8. English menus.
+9. Spanish menus.
+10. Chinese menus.
+11. Russian menus.
+12. CAPTCHA verification.
+13. Anti-spam protection.
+14. Anti-flood protection.
+15. Anti-raid protection.
+16. Link filtering.
+17. Media filtering.
+18. Warning system.
+19. Temporary mute expiration.
+20. AI provider connections.
+21. Multiple API key management.
+22. AI group assignment.
+23. AI role restrictions.
+24. Natural-language moderation.
+25. Unauthorized action rejection.
+26. Cross-group isolation.
+27. Database transaction safety.
+
+Run PHP syntax checks on all PHP files.
+
+Use static analysis where practical.
+
+Fix errors rather than merely documenting them.
+
+---
+
+25. Documentation
+
+Create a complete English README.md containing:
+
+- Project overview.
+- Feature list.
+- System requirements.
+- Installation instructions.
+- Composer installation.
+- ".env" configuration.
+- Database setup.
+- Migration commands.
+- Webhook registration.
+- Hosting configuration.
+- Telegram BotFather setup.
+- Required bot permissions.
+- Cron and worker configuration.
+- AI provider configuration.
+- Troubleshooting.
+- Security notes.
+
+Also include examples of how administrators configure groups through Telegram.
+
+---
+
+26. Development Execution Instructions
+
+Follow this development workflow.
+
+Phase 1 — Research
+
+Investigate @GroupHelpBot and relevant GitHub repositories.
+
+Identify reusable PHP components and existing Telegram-native administration panels.
+
+Document the best repository and explain why it was selected.
+
+Phase 2 — Architecture
+
+Design the complete application structure.
+
+Define the database schema.
+
+Define the permissions system.
+
+Define the modular protection architecture.
+
+Define the AI action authorization architecture.
+
+Phase 3 — Core Bot
+
+Implement:
+
+- Telegram API integration.
+- Webhook processing.
+- Database connection.
+- Database migrations.
+- Environment configuration.
+- Multilingual translation engine.
+- Private inline administration interface.
+
+Phase 4 — Protection Center
+
+Implement all protection categories independently.
+
+Each category must have functional configuration buttons and real moderation logic.
+
+Phase 5 — AI System
+
+Implement:
+
+- Gemini.
+- Groq.
+- OpenRouter.
+- User-owned API keys.
+- Multiple provider credentials.
+- AI group assignment.
+- AI moderation.
+- Natural-language administrator commands.
+- Private AI configuration assistant.
+- Permission validation.
+
+Phase 6 — Advanced Features
+
+Implement welcome messages, user management, moderation history, logging, statistics, and scheduled actions.
+
+Phase 7 — Testing
+
+Run all relevant tests.
+
+Fix integration problems and database issues.
+
+Verify the complete startup workflow.
+
+Phase 8 — Final Delivery
+
+Deliver the actual working PHP project, not merely an architectural proposal.
+
+---
+
+27. Final Non-Negotiable Acceptance Criteria
+
+The project is not complete unless all the following are satisfied:
+
+- [ ] Written primarily in PHP.
+- [ ] Uses MySQL/MariaDB.
+- [ ] Has a working ".env" configuration.
+- [ ] Includes "migrate.php".
+- [ ] Includes automatic webhook registration through "webhook.php".
+- [ ] Has a functioning Telegram-only administration panel.
+- [ ] Has no web-based admin UI.
+- [ ] Has no unwanted "/start" responses in groups.
+- [ ] Arabic is the default language.
+- [ ] Supports English, Spanish, Chinese, and Russian.
+- [ ] Has separate protection categories.
+- [ ] Has multiple CAPTCHA methods.
+- [ ] Has advanced anti-spam and anti-flood protection.
+- [ ] Has anti-raid protection.
+- [ ] Has link and media protection.
+- [ ] Has user and administrator management.
+- [ ] Supports Gemini, Groq, and OpenRouter.
+- [ ] Allows users to add multiple personal API keys.
+- [ ] Allows users to delete their API keys.
+- [ ] Supports independent AI settings per group.
+- [ ] Supports autonomous AI moderation.
+- [ ] Supports administrator-requested AI moderation.
+- [ ] Understands multilingual natural-language moderation instructions.
+- [ ] Supports temporary moderation actions with accurate expiration timestamps.
+- [ ] Validates all AI actions through a strict permission system.
+- [ ] Prevents AI from performing actions outside its authorized group.
+- [ ] Has complete database migrations.
+- [ ] Has working error handling and logging.
+- [ ] Has been tested.
+
+Most Important Instruction
+
+Do not simplify the project into a basic moderation bot.
+
+I want a comprehensive Telegram group management platform inspired by Group Help, with an advanced modular protection center and a genuinely useful AI administration system.
+
+Do not create a website or web dashboard.
+
+Do not leave buttons without working functionality.
+
+Do not create fake protection settings that only change their visual status without actually implementing the protection.
+
+Do not claim that a feature is completed unless its backend functionality exists and has been tested.
+
+Prioritize functional implementation, security, modularity, and a polished Telegram-native administration experience over superficial appearance.
+
+Start by researching the repositories and the original bot, then proceed with the complete implementation.

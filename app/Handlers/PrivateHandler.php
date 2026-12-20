@@ -1,0 +1,466 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Handlers;
+
+use App\Admin\AdminPanel;
+use App\Admin\AiPanel;
+use App\Admin\GroupPanel;
+use App\Admin\UserManagement;
+use App\AI\AIManager;
+use App\AI\PrivateAssistant;
+use App\Database\Repositories\AiRepository;
+use App\Database\Repositories\GroupRepository;
+use App\Database\Repositories\SettingsRepository;
+use App\Database\Repositories\StartScreenRepository;
+use App\Database\Repositories\UserRepository;
+use App\Languages\Translator;
+use App\Security\Authorization;
+use App\Security\Crypto;
+use App\Security\InputSanitizer;
+use App\Security\RateLimiter;
+use App\Services\ConversationService;
+use App\Telegram\BotClient;
+use App\Telegram\Keyboard;
+
+/**
+ * Handles ALL private Telegram chats with the bot:
+ *  - Main inline administration menu (/start or any menu trigger)
+ *  - Stateful multi-step input wizards (API keys, words, domains, rules, templates, lookups)
+ *  - Private AI Assistant for natural-language group configuration
+ */
+final class PrivateHandler
+{
+    public function __construct(
+        private readonly BotClient $bot,
+        private readonly UserRepository $userRepo,
+        private readonly GroupRepository $groupRepo,
+        private readonly SettingsRepository $settingsRepo,
+        private readonly StartScreenRepository $startScreenRepo,
+        private readonly AiRepository $aiRepo,
+        private readonly AIManager $aiManager,
+        private readonly PrivateAssistant $privateAssistant,
+        private readonly ConversationService $conversation,
+        private readonly AdminPanel $adminPanel,
+        private readonly GroupPanel $groupPanel,
+        private readonly AiPanel $aiPanel,
+        private readonly UserManagement $userMgmt,
+        private readonly Authorization $auth,
+        private readonly RateLimiter $rateLimiter,
+        private readonly Translator $translator
+    ) {}
+
+    /**
+     * @param array<string, mixed> $message
+     */
+    public function handle(array $message): void
+    {
+        $from = $message['from'] ?? [];
+        $userId = (int) ($from['id'] ?? 0);
+        $chatId = (int) ($message['chat']['id'] ?? 0);
+        $msgId = (int) ($message['message_id'] ?? 0);
+        if ($userId <= 0 || $chatId <= 0) {
+            return;
+        }
+
+        $this->userRepo->upsertFromTelegram($from);
+        $lang = $this->translator->normalizeLang($this->userRepo->getLanguage($userId));
+
+        if (!$this->rateLimiter->allow("priv:{$userId}", 30, 60)) {
+            return;
+        }
+
+        $text = trim((string) ($message['text'] ?? ''));
+
+        // Handle /start, /help, /admin commands (always clear stale wizard state)
+        if ($text !== '' && preg_match('#^/(start|menu|admin|panel|settings|help)(@\w+)?(\s|$)#i', $text, $cmdMatch)) {
+            $cmd = strtolower($cmdMatch[1]);
+            $this->conversation->clear($userId);
+
+            if ($cmd === 'help') {
+                $this->adminPanel->showHelp($chatId, null, $lang);
+                return;
+            }
+
+            if ($cmd === 'start') {
+                // Welcome image appears STRICTLY on private /start only
+                $this->adminPanel->showStartScreen($userId, $chatId, $lang);
+                return;
+            }
+
+            // /admin, /panel, /settings, /menu: ALWAYS verify authorization server-side
+            $isAuthorized = $this->auth->isSuperAdmin($userId)
+                || $this->groupRepo->countAccessibleGroups($userId, false) > 0;
+            if (!$isAuthorized) {
+                $this->bot->sendMessage($chatId, $this->translator->get('common.unauthorized', $lang));
+                return;
+            }
+
+            $this->adminPanel->showMainMenu($userId, $chatId, null, $lang);
+            return;
+        }
+
+        // Check active multi-step conversation state (including photo-only uploads without text)
+        $state = $this->conversation->get($userId);
+        if ($state !== null) {
+            $this->handleStateInput($userId, $chatId, $msgId, $text, $message, $state, $lang);
+            return;
+        }
+
+        // Non-command private text goes to the Private AI Assistant
+        if ($text !== '' && !str_starts_with($text, '/')) {
+            $this->privateAssistant->handleMessage($userId, $chatId, $text, $lang);
+            return;
+        }
+
+        $this->adminPanel->showMainMenu($userId, $chatId, null, $lang);
+    }
+
+    /**
+     * @param array<string, mixed> $message
+     * @param array{state_key: string, chat_id: int|null, context: array<string, mixed>} $state
+     */
+    private function handleStateInput(int $userId, int $chatId, int $msgId, string $text, array $message, array $state, string $lang): void
+    {
+        $key = $state['state_key'];
+        $groupId = $state['chat_id'];
+        $ctx = $state['context'];
+        $this->conversation->clear($userId);
+
+        // Verify authorization whenever state targets a group
+        if ($groupId !== null && !$this->auth->canManageGroup($groupId, $userId)) {
+            $this->bot->sendMessage($chatId, $this->translator->get('common.unauthorized', $lang));
+            return;
+        }
+
+        // Super-admin Telegram photo upload for the private /start welcome image
+        if ($key === 'ss_upload_img') {
+            if (!$this->auth->isSuperAdmin($userId)) {
+                $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                return;
+            }
+            $fileId = $this->extractValidTelegramPhotoId($message);
+            if ($fileId === null) {
+                $this->bot->sendMessage($chatId, $this->translator->get('ss.invalid_photo', $lang));
+                $this->adminPanel->showWelcomeImageMenu($userId, $chatId, null, $lang);
+                return;
+            }
+            $this->startScreenRepo->setCurrentImage($fileId, $userId);
+            $this->bot->sendMessage($chatId, $this->translator->get('ss.image_updated', $lang));
+            $this->adminPanel->showWelcomeImageMenu($userId, $chatId, null, $lang);
+            return;
+        }
+
+        // All remaining wizard states require text input
+        if ($text === '') {
+            $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+            return;
+        }
+
+        switch ($key) {
+            case 'add_api_key':
+                // SECURITY: immediately delete the user's message containing their raw API key!
+                $this->bot->deleteMessage($chatId, $msgId);
+                $provider = strtolower((string) ($ctx['provider'] ?? 'gemini'));
+                $rawKey = trim($text);
+                if (strlen($rawKey) < 12 || strlen($rawKey) > 256 || preg_match('/\s/', $rawKey)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    return;
+                }
+                $keyId = $this->aiRepo->addKey($userId, $provider, $rawKey);
+                $isValid = $this->aiManager->testUserKey($keyId, $userId);
+                $mask = Crypto::maskSecret($rawKey);
+                $statusMsg = $this->translator->get('ai.key_saved', $lang, ['mask' => $mask]) . "\n"
+                    . $this->translator->get($isValid ? 'ai.test_valid' : 'ai.test_invalid', $lang);
+                $this->bot->sendMessage($chatId, $statusMsg);
+                $this->aiPanel->showKeyDetail($keyId, $userId, $chatId, null, $lang);
+                return;
+
+            case 'add_banned_word':
+                if ($groupId !== null && $this->settingsRepo->addBannedWord($groupId, $text, $userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showBannedWords($groupId, $chatId, null, $lang);
+                } else {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                }
+                return;
+
+            case 'add_domain':
+                $domType = ($ctx['type'] ?? 'allow') === 'block' ? 'block' : 'allow';
+                if ($groupId !== null && $this->settingsRepo->addDomain($groupId, $domType, $text, $userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showDomains($groupId, $domType, $chatId, null, $lang);
+                } else {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                }
+                return;
+
+            case 'add_custom_rule':
+                if ($groupId !== null) {
+                    $parts = array_map('trim', explode('|', $text));
+                    if (count($parts) >= 4) {
+                        $ok = $this->settingsRepo->addCustomRule(
+                            $groupId,
+                            $parts[0],
+                            strtolower($parts[1]),
+                            $parts[2],
+                            strtolower($parts[3]),
+                            $userId,
+                            $parts[4] ?? null
+                        );
+                        $this->bot->sendMessage($chatId, $this->translator->get($ok ? 'common.saved' : 'common.invalid_input', $lang));
+                        $this->groupPanel->showRules($groupId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'set_log_channel':
+                if ($groupId !== null) {
+                    if (trim($text) === '0') {
+                        $this->groupRepo->setLogChannel($groupId, null);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    } elseif (preg_match('/^-100\d{5,20}$/', trim($text))) {
+                        $this->groupRepo->setLogChannel($groupId, (int) trim($text));
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    } else {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    }
+                    $this->groupPanel->showGroupHub($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'cap_cq':
+                if ($groupId !== null && str_contains($text, '|')) {
+                    [$q, $a] = array_map('trim', explode('|', $text, 2));
+                    if ($q !== '' && $a !== '') {
+                        $this->settingsRepo->updateCaptchaField($groupId, 'custom_question', $q);
+                        $this->settingsRepo->updateCaptchaField($groupId, 'custom_answer', $a);
+                        $this->settingsRepo->updateCaptchaField($groupId, 'captcha_type', 'custom_question');
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->groupPanel->showCaptcha($groupId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'cap_cm':
+                if ($groupId !== null) {
+                    $this->settingsRepo->updateCaptchaField($groupId, 'custom_message', InputSanitizer::cleanText($text, 1000));
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showCaptcha($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'cap_cb':
+                if ($groupId !== null) {
+                    $this->settingsRepo->updateCaptchaField($groupId, 'button_label', InputSanitizer::cleanText($text, 80));
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showCaptcha($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'wel_msg':
+                if ($groupId !== null) {
+                    $this->settingsRepo->updateWelcome($groupId, ['message_template' => InputSanitizer::cleanText($text, 2000)]);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'gb_msg':
+                if ($groupId !== null) {
+                    $this->settingsRepo->updateGoodbye($groupId, ['message_template' => InputSanitizer::cleanText($text, 2000)]);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'wel_btn':
+                if ($groupId !== null && str_contains($text, '|')) {
+                    [$label, $url] = array_map('trim', explode('|', $text, 2));
+                    if ($label !== '' && InputSanitizer::isSafeHttpUrl($url)) {
+                        $wel = $this->settingsRepo->getWelcome($groupId);
+                        $rows = !empty($wel['buttons_json']) ? json_decode((string) $wel['buttons_json'], true) : [];
+                        if (!is_array($rows)) {
+                            $rows = [];
+                        }
+                        $rows[] = [['text' => mb_substr($label, 0, 40, 'UTF-8'), 'url' => $url]];
+                        $this->settingsRepo->updateWelcome($groupId, ['buttons_json' => json_encode($rows, JSON_UNESCAPED_UNICODE)]);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'ga_pers':
+            case 'ga_rules':
+            case 'ga_top':
+            case 'ga_proh':
+                if ($groupId !== null) {
+                    $colMap = ['ga_pers' => 'personality', 'ga_rules' => 'custom_rules', 'ga_top' => 'allowed_topics', 'ga_proh' => 'prohibited_content'];
+                    $this->aiRepo->updateGroupField($groupId, $colMap[$key], InputSanitizer::cleanText($text, 1500));
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->aiPanel->showGroupAi($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'ga_amod':
+                if ($groupId !== null && ctype_digit(trim($text))) {
+                    $targetId = (int) trim($text);
+                    $this->aiRepo->grantAiPermission($groupId, $targetId, $userId, false);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->aiPanel->showGroupAiModerators($groupId, $chatId, null, $lang);
+                    return;
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'user_lookup':
+                if ($groupId !== null) {
+                    $targetId = $this->resolveUserId($text);
+                    if ($targetId > 0) {
+                        $this->userMgmt->showUserProfile($groupId, $targetId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'user_add_mod':
+                if ($groupId !== null) {
+                    $targetId = $this->resolveUserId($text);
+                    if ($targetId > 0) {
+                        $this->groupRepo->addModerator($groupId, $targetId, $userId, true);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->userMgmt->showList($groupId, 'mod', $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+
+            case 'user_add_trusted':
+                if ($groupId !== null) {
+                    $targetId = $this->resolveUserId($text);
+                    if ($targetId > 0) {
+                        $this->groupRepo->addExemption($groupId, $targetId, 'trusted', $userId);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->userMgmt->showList($groupId, 'tru', $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+            case 'ss_title':
+            case 'ss_desc':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $targetLang = $this->translator->normalizeLang((string) ($ctx['lang'] ?? 'ar'));
+                $field = $key === 'ss_desc' ? 'description' : 'title';
+                $value = trim($text) === '-' ? null : $text;
+                $this->startScreenRepo->setLocaleField($targetLang, $field, $value, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                $this->adminPanel->showStartScreenHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'ss_btn_label':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $btnId = (int) ($ctx['btn_id'] ?? 0);
+                $targetLang = $this->translator->normalizeLang((string) ($ctx['lang'] ?? 'ar'));
+                $value = trim($text) === '-' ? null : $text;
+                $ok = $btnId > 0 && $this->startScreenRepo->updateButtonLabel($btnId, $targetLang, $value, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get($ok ? 'common.saved' : 'common.invalid_input', $lang));
+                if ($btnId > 0) {
+                    $this->adminPanel->showStartButtonDetail($userId, $btnId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'ss_btn_url':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $btnId = (int) ($ctx['btn_id'] ?? 0);
+                $ok = $btnId > 0 && $this->startScreenRepo->updateButtonUrl($btnId, $text, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get($ok ? 'common.saved' : 'common.invalid_input', $lang));
+                if ($btnId > 0) {
+                    $this->adminPanel->showStartButtonDetail($userId, $btnId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'ss_add_url_btn':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                if (str_contains($text, '|')) {
+                    [$label, $url] = array_map('trim', explode('|', $text, 2));
+                    $createdId = $this->startScreenRepo->addCustomUrlButton($label, $lang, $url, $userId);
+                    if ($createdId !== null) {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->adminPanel->showStartButtonsList($userId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                $this->adminPanel->showStartButtonsList($userId, $chatId, null, $lang);
+                return;
+        }
+
+        $kb = Keyboard::make()->back($this->translator->get('common.home', $lang), 'm:home');
+        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang), ['reply_markup' => $kb->toArray()]);
+    }
+
+    /**
+     * Extracts and validates the highest-resolution Telegram photo file_id.
+     * Strictly rejects documents, external paths, URLs, and oversized images.
+     *
+     * @param array<string, mixed> $message
+     */
+    private function extractValidTelegramPhotoId(array $message): ?string
+    {
+        if (!isset($message['photo']) || !is_array($message['photo']) || $message['photo'] === []) {
+            return null;
+        }
+        $largest = end($message['photo']);
+        if (!is_array($largest)) {
+            return null;
+        }
+        $fileId = $largest['file_id'] ?? null;
+        $width = (int) ($largest['width'] ?? 0);
+        $height = (int) ($largest['height'] ?? 0);
+        $fileSize = (int) ($largest['file_size'] ?? 0);
+
+        if (!is_string($fileId) || trim($fileId) === '' || strlen($fileId) > 255) {
+            return null;
+        }
+        if ($width <= 0 || $height <= 0) {
+            return null;
+        }
+        if ($fileSize > 10485760) {
+            return null;
+        }
+        return trim($fileId);
+    }
+
+    private function resolveUserId(string $input): int
+    {
+        $t = trim($input);
+        if (ctype_digit($t)) {
+            return (int) $t;
+        }
+        $user = $this->userRepo->findByUsername($t);
+        return $user !== null ? (int) $user['telegram_id'] : 0;
+    }
+}

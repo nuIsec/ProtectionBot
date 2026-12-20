@@ -1,0 +1,11 @@
+.env
+/vendor/
+/storage/logs/*.log
+/storage/cache/*
+!/storage/logs/.gitkeep
+!/storage/cache/.gitkeep
+/node_modules/
+/dist/
+.DS_Store
+*.swp
+*.bak

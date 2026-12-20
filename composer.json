@@ -1,0 +1,31 @@
+{
+    "name": "sentinel-group/telegram-ai-guard-bot",
+    "description": "Advanced Telegram Group Management & AI Protection Bot written in pure PHP 8.2+ with MySQL/MariaDB and a Telegram-only inline administration panel.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "vlucas/phpdotenv": "^5.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    },
+    "scripts": {
+        "migrate": "php migrate.php",
+        "webhook": "php webhook.php",
+        "cron": "php cron.php",
+        "test": "php tests/run_checks.php"
+    }
+}

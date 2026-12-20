@@ -1,0 +1,296 @@
+Additional Requirements — Telegram Commands, Persistent Language Selection & Start Menu Image
+
+Implement the following additional requirements without removing, simplifying, or breaking any previously requested functionality.
+
+1. Automatic Telegram Bot Commands Registration
+
+When the administrator runs:
+
+php webhook.php
+
+The setup process must automatically register the bot's supported commands using Telegram's official "setMyCommands" API method.
+
+Requirements:
+
+- Automatically register all supported bot commands.
+- Include "/start", "/admin", and all other appropriate commands.
+- Register commands with clear descriptions.
+- Ensure commands appear in Telegram's native bot command menu.
+- Keep command names and descriptions properly translated.
+- Register localized command descriptions for Arabic, English, Spanish, Chinese, and Russian using Telegram's language-specific command scopes where supported.
+- Configure appropriate command scopes for private chats.
+- Do not expose administrative commands to ordinary users.
+- Do not register unsupported or non-existent commands.
+- Keep the command registry synchronized with the actual implemented functionality.
+- Re-register commands safely when the webhook setup script is executed again.
+
+Command permission rules
+
+Implement appropriate command scopes:
+
+Ordinary users:
+
+- "/start"
+- Other genuinely public commands.
+
+Authorized administrators:
+
+- "/admin"
+- Other administrative commands.
+
+Administrative commands must not appear in ordinary users' command menus.
+
+Use Telegram's appropriate Bot API command scopes, such as:
+
+- "BotCommandScopeAllPrivateChats"
+- "BotCommandScopeChat"
+- "BotCommandScopeChatAdministrators"
+- Other appropriate scopes when necessary.
+
+Use "setMyCommands" with the correct language codes and scopes.
+
+Important: Registering commands in Telegram's native command menu does not authorize their execution. Always validate permissions on the server.
+
+2. Strictly Persistent User Language Selection
+
+Implement a permanent language preference system.
+
+Every Telegram user must have an independently stored language preference.
+
+Supported languages:
+
+1. Arabic — Default language for new users.
+2. English.
+3. Spanish.
+4. Chinese (Simplified).
+5. Russian.
+
+Language persistence rules
+
+When a user selects Arabic, the entire bot interface must immediately switch to Arabic.
+
+This includes:
+
+- Main menu.
+- Inline buttons.
+- Administrative menus.
+- Protection settings.
+- CAPTCHA messages.
+- AI menus.
+- AI confirmations.
+- Error messages.
+- Notifications.
+- Help messages.
+- Command descriptions.
+- All other bot-generated interface text.
+
+The same rule applies to every supported language.
+
+Absolutely no mixed-language interface is acceptable.
+
+For example, when Arabic is selected:
+
+- Every button must be Arabic.
+- Every menu title must be Arabic.
+- Every description must be Arabic.
+- Every confirmation must be Arabic.
+- No English, Spanish, Chinese, or Russian interface labels should remain.
+
+Permanent selection
+
+The user's selected language must never change automatically after selection.
+
+For example:
+
+1. A user opens the bot.
+2. The default language is Arabic.
+3. The user selects English.
+4. The bot switches entirely to English.
+5. The user closes Telegram.
+6. The user returns several days later.
+7. The bot must still use English.
+
+The language must only change when the user explicitly selects another language.
+
+Do not automatically overwrite the saved language based on:
+
+- Telegram device language.
+- Telegram application language.
+- Incoming message language.
+- AI response language.
+- Group language.
+- Another administrator's language preference.
+
+Independent language preferences
+
+Maintain separate language settings for:
+
+- Individual private bot users.
+- Each Telegram group.
+- AI response language where explicitly configured.
+
+Changing a user's private language must not change the group's language.
+
+Changing a group's language must not change the personal language of its administrators or members.
+
+Changing AI response language must not automatically change the bot's interface language.
+
+Database persistence
+
+Store language preferences in the database using stable Telegram user IDs and group IDs.
+
+Implement a reliable language resolution system:
+
+1. Retrieve the user's saved language.
+2. Retrieve the group's saved language when processing group-specific messages.
+3. Apply the appropriate context-specific preference.
+4. Fall back to Arabic only when no saved preference exists.
+
+Never reset saved preferences during webhook registration, migration, or application updates.
+
+3. Custom Image Above the /start Menu
+
+I want a customizable image to appear above the buttons displayed after executing "/start" in a private conversation with the bot.
+
+The layout must be:
+
+1. Bot welcome image.
+2. Welcome message and description.
+3. Inline keyboard buttons.
+
+The image must appear above the buttons, not below them.
+
+Important display restrictions
+
+The welcome image must ONLY be displayed in response to "/start" in the private bot conversation.
+
+Do not display this image:
+
+- In group messages.
+- In protection menus.
+- In administrative menus.
+- In AI conversations.
+- In CAPTCHA messages.
+- In ordinary bot responses.
+- In any other unrelated interface.
+
+Only the private "/start" welcome screen should contain this image.
+
+Use Telegram's "sendPhoto" method with an appropriate caption and inline keyboard, or another technically correct Telegram Bot API implementation.
+
+Ensure the image and welcome text are presented together with the buttons.
+
+4. Admin-Controlled Welcome Image Management
+
+Add a dedicated section inside the existing private Telegram administration panel.
+
+Menu:
+
+Bot Settings → Welcome Screen → Welcome Image
+
+Provide the following inline buttons:
+
+- View Current Image.
+- Upload New Image.
+- Replace Image.
+- Remove Image.
+- Restore Default Image.
+- Back.
+
+Upload workflow
+
+When an authorized super administrator selects Upload New Image:
+
+1. Ask the administrator to send a photo.
+2. Accept a valid Telegram photo.
+3. Validate the uploaded file.
+4. Store the Telegram "file_id" or another suitable persistent reference.
+5. Save the new image configuration in the database.
+6. Confirm that the image has been updated.
+7. Use the new image for all future private "/start" messages.
+
+The administrator must be able to replace the image at any time.
+
+If the image is removed, display the welcome message and buttons without an image.
+
+If a default image exists, allow the administrator to restore it.
+
+Permissions and security
+
+Only authorized global bot administrators may change the welcome image.
+
+Regular users and group administrators must not be allowed to modify the global welcome image unless explicitly granted this permission.
+
+Validate every upload operation.
+
+Do not accept arbitrary external file paths or execute uploaded content.
+
+5. Start Screen Configuration
+
+Add additional welcome screen configuration options to the private administration panel:
+
+- Edit welcome title.
+- Edit welcome description.
+- Change welcome image.
+- Enable or disable welcome image.
+- Configure welcome buttons.
+- Change button labels.
+- Configure button URLs where appropriate.
+- Restore default welcome screen.
+
+All welcome screen text must support the five languages.
+
+Store separate translated welcome titles and descriptions.
+
+When a user opens "/start", use the user's saved language to display the correct image caption, title, description, and button labels.
+
+The same configured image may be reused across all languages unless the administrator explicitly configures language-specific images.
+
+6. Command Registration and Group Command Suppression Must Coexist
+
+This requirement is especially important.
+
+The bot must register "/start", "/admin", and other supported commands in Telegram's native private-chat command menu.
+
+However, this must NOT reintroduce unwanted command responses in groups.
+
+Expected behavior:
+
+Action| Expected behavior
+User sends "/start" privately| Display the localized welcome image, description, and buttons
+Authorized admin sends "/admin" privately| Display the localized administration panel
+Ordinary user sends "/admin" privately| Deny access with a localized message
+User sends "/start" in a group| Do not display the welcome interface
+Admin sends "/start" in a group| Do not display the welcome interface
+User sends an unknown command in a group| Do not generate unwanted bot responses
+Admin opens private command menu| Display authorized administrative commands
+User opens private command menu| Display only permitted public commands
+
+Never allow private welcome interfaces or administrative menus to appear inside groups.
+
+7. Final Acceptance Tests
+
+Before considering these additions complete, verify:
+
+- [ ] Running "php webhook.php" registers the supported Telegram commands automatically.
+- [ ] "/start" appears in the appropriate private command menu.
+- [ ] "/admin" appears only for authorized administrators.
+- [ ] Command descriptions are localized.
+- [ ] New users default to Arabic.
+- [ ] Selecting Arabic translates every interface button and message.
+- [ ] Selecting English translates every interface button and message.
+- [ ] Spanish, Chinese, and Russian work correctly.
+- [ ] Language selection persists after restarting the bot.
+- [ ] Language selection persists after webhook re-registration.
+- [ ] Incoming message language never overrides the saved preference.
+- [ ] Each group has an independent language setting.
+- [ ] The "/start" image appears above the private welcome buttons.
+- [ ] The image appears only after private "/start".
+- [ ] No welcome image appears in groups.
+- [ ] Global administrators can upload and replace the image.
+- [ ] Global administrators can remove and restore the image.
+- [ ] The selected image persists across application restarts.
+- [ ] The image and welcome screen support all five languages.
+- [ ] Existing group command suppression remains functional.
+
+Final instruction: Integrate these requirements into the existing project architecture. Do not create a separate bot, duplicate the administration panel, or break any existing features.
