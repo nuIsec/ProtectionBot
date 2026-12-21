@@ -54,19 +54,22 @@ final class MediaProtection
         }
 
         $blocked = false;
+        $viaPollStandalone = false;
+        $mediaEnabled = (int) ($settings['media_enabled'] ?? 0) === 1;
         $column = self::MEDIA_FIELDS[$detected] ?? null;
 
-        if ((int) ($settings['media_enabled'] ?? 0) === 1 && $column !== null && (int) ($settings[$column] ?? 0) === 1) {
+        if ($mediaEnabled && $column !== null && (int) ($settings[$column] ?? 0) === 1) {
             $blocked = true;
         }
 
-        // Poll protection standalone switch
+        // Poll protection standalone switch (does NOT trigger media_action mute when media_enabled = 0)
         if (!$blocked && $detected === 'poll' && (int) ($settings['poll_protection_enabled'] ?? 0) === 1) {
             $blocked = true;
+            $viaPollStandalone = !$mediaEnabled;
         }
 
-        // Check global "block media from new members" switch
-        if (!$blocked && (int) ($settings['media_block_new_members'] ?? 0) === 1) {
+        // "Block media from new members" strictly respects media_enabled === 1
+        if (!$blocked && $mediaEnabled && (int) ($settings['media_block_new_members'] ?? 0) === 1) {
             $isNew = $this->isRecentlyJoined($chatId, $userId);
             if ($isNew) {
                 $blocked = true;
@@ -80,7 +83,12 @@ final class MediaProtection
         $msgId = (int) ($message['message_id'] ?? 0);
         $userName = trim((string) ($user['first_name'] ?? ''));
 
-        $this->moderation->deleteMessage($chatId, $msgId, null, 'protection', $userId, 'media');
+        $this->moderation->deleteMessage($chatId, $msgId, null, 'protection', $userId, $viaPollStandalone ? 'poll_protection' : 'media');
+
+        if ($viaPollStandalone) {
+            return true;
+        }
+
         $action = (string) ($settings['media_action'] ?? 'delete');
         $muteMinutes = max(1, (int) ($settings['media_mute_minutes'] ?? 15));
 

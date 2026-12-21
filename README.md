@@ -27,9 +27,20 @@ Every module has its own independent toggle, configuration screen, and real back
 4. **Anti-Raid** — mass-join threshold/window detection, suspicious join patterns, automatic escalation (`captcha_escalate`, `restrict_joins`, `lockdown`, `kick_new`), and timed recovery.
 5. **Link Protection** — external URLs, Telegram invites/channels/groups, URL shorteners, optional **SSRF-safe** redirect inspection, per-group allowlist & blocklist domains.
 6. **Media Protection** — independent toggles for 11 types (photo, video, GIF, sticker, document, audio, voice, video note, contact, location, poll) plus *block media from newly joined members*.
-7. **Profanity Protection** — built-in multilingual lists (`ar`/`en`/`es`/`ru`/`zh`), custom DB banned words (plain or ReDoS-guarded regex), Arabic diacritic/tatweel & obfuscation normalization.
+7. **Profanity Protection** — built-in multilingual lists (`ar`/`en`/`es`/`ru`/`zh`), custom DB banned words (plain or ReDoS-guarded regex), **advanced obfuscation normalization** (homoglyphs/confusables, Arabic diacritics/tatweel, zero-width chars, inserted symbols like `k*smk` / `ك*سمك`, spaced letters, repeated chars), and **per-group allowed-word exceptions whitelist**.
 8. **Account Protection** — require username, block bots, block unauthorized invites, RTL override characters, suspicious names, impersonation guard.
 9. **Advanced / Forwards / Mentions / Service Cleanup** — granular forwarding filters, mass-mention limits, service message cleanup (join/leave/pin/title/photo), poll protection, and custom auto-moderation rules.
+10. **Atomic CAPTCHA Deduplication** — DB transaction + `UNIQUE KEY uq_captcha_active_key` prevents duplicate CAPTCHA challenges on simultaneous `chat_member` and `new_chat_members` updates.
+
+### V3 Super Admin Panel & Automation
+- **Verified AI Setting Changes**: Private AI Assistant couples parent enable flags (`media_enabled`, `links_enabled`, `forward_enabled`), fixes enable/disable polarity, and re-reads the database to verify persistence before confirming.
+- **Disabled Modules Stay Disabled**: Strict DB-backed enabled checks guarantee disabled protections never moderate users.
+- **Advanced Reply-Based AI Moderation**: Natural-language reply parser with multilingual fallback (including Arabic word durations), clarification prompts, and varied emoji confirmations.
+- **Mandatory Subscription Manager**: Channels, groups, and websites; verifies real Telegram bot-admin status before activating; blocks private commands/callbacks/AI until verified (super-admin exempt).
+- **Broadcast Center**: Text, photo, video, document, and forwarded broadcasts to all users, selected users, groups, or all; resumable batches, cancel button, and UTC scheduling via `cron.php`.
+- **Global Admins, Bot User Bans/Lookup, Activity Logs & Secret-Scrubbed Error Logs**.
+- **Multilingual Auto-Replies**: Language detection (`ar`/`en`/`es`/`zh`/`ru`), random response selection, global/group triggers, loop prevention, starter polite seeds, and JSON import/export.
+- **Updates / Development Channel Manager**: DB-backed button with per-language labels, `/start` & `/help` placement toggles, and live preview (never hardcoded).
 
 ### First-Class AI Integration (Gemini, Groq, OpenRouter)
 - **Official Provider APIs** with **dynamic model discovery** via each provider's live `/models` endpoint (no obsolete hardcoded model IDs):
@@ -112,7 +123,7 @@ Run the idempotent migration runner:
 ```bash
 php migrate.php
 ```
-This applies all 5 migration files (`001`–`005`), creates the normalized InnoDB tables (including `start_screen_settings`, `start_screen_locales`, and `start_screen_buttons`) + `schema_migrations`, and seeds default `bot_settings`, `ai_providers`, and localized start-screen defaults without overwriting existing user/group languages.
+This applies all 6 migration files (`001`–`006`), creates the normalized InnoDB tables (including V3 `profanity_exceptions`, `mandatory_subscriptions`, `broadcast_jobs`, `broadcast_logs`, `auto_replies`, `auto_reply_responses`, `dev_channel_settings`, and `captcha_challenges.active_key` unique lock) + `schema_migrations`, and seeds default `bot_settings`, `ai_providers`, localized start-screen defaults, and starter polite multilingual auto-replies without overwriting existing user/group languages.
 
 *(A consolidated reference file is also available at `database/schema/schema.sql`.)*
 

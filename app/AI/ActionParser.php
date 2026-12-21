@@ -27,10 +27,15 @@ final class ActionParser
     public const ALLOWED_CONFIG_FIELDS = [
         'protection' => [
             'media_enabled', 'media_block_photo', 'media_block_video', 'media_block_gif', 'media_block_sticker',
-            'media_block_document', 'media_block_voice', 'media_block_new_members',
-            'links_enabled', 'links_block_external', 'links_block_tg_invite', 'links_block_tg_channel', 'links_block_shorteners',
+            'media_block_document', 'media_block_audio', 'media_block_voice', 'media_block_video_note',
+            'media_block_contact', 'media_block_location', 'media_block_poll', 'media_block_new_members',
+            'links_enabled', 'links_block_external', 'links_block_tg_invite', 'links_block_tg_channel',
+            'links_block_tg_group', 'links_block_shorteners', 'links_check_redirects',
             'antispam_enabled', 'antiflood_enabled', 'antiraid_enabled', 'profanity_enabled',
-            'forward_enabled', 'mention_enabled', 'service_cleanup_enabled', 'poll_protection_enabled',
+            'account_enabled', 'forward_enabled', 'forward_block_all', 'forward_block_channels',
+            'forward_block_bots', 'forward_block_users', 'mention_enabled', 'mention_block_mass_tag',
+            'service_cleanup_enabled', 'service_delete_join', 'service_delete_leave', 'poll_protection_enabled',
+            'custom_rules_enabled',
         ],
         'captcha' => ['is_enabled'],
         'welcome' => ['is_enabled'],
@@ -69,7 +74,7 @@ final class ActionParser
     }
 
     /**
-     * @return array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float}
+     * @return array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float, needs_clarification: bool, clarification_question: string}
      */
     public function parseAdminCommand(string $rawJson, string $adminText, string $fallbackLang = 'ar'): array
     {
@@ -96,8 +101,10 @@ final class ActionParser
             'delete_target' => !empty($data['delete_target']),
             'reason' => mb_substr(trim((string) ($data['reason'] ?? 'admin_ai_command')), 0, 200, 'UTF-8'),
             'language' => $lang,
-            'confirmation' => mb_substr(trim((string) ($data['confirmation'] ?? '')), 0, 120, 'UTF-8'),
+            'confirmation' => mb_substr(trim((string) ($data['confirmation'] ?? '')), 0, 180, 'UTF-8'),
             'confidence' => $this->clampConfidence($data['confidence'] ?? 0.0),
+            'needs_clarification' => !empty($data['needs_clarification']),
+            'clarification_question' => mb_substr(trim((string) ($data['clarification_question'] ?? '')), 0, 240, 'UTF-8'),
         ];
     }
 

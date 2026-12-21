@@ -102,7 +102,9 @@ final class InputSanitizer
     }
 
     /**
-     * Normalize Arabic/Latin obfuscated text for profanity/spam matching.
+     * Normalize Arabic/Latin/Cyrillic/Greek obfuscated text for profanity/spam matching.
+     * Handles zero-width chars, Arabic diacritics/tatweel, Unicode homoglyphs, leetspeak,
+     * inserted punctuation (k*smk, ك*سمك), spaced-out letters (f u c k, ك س م), and repeated chars.
      */
     public static function normalizeForMatching(string $text): string
     {
@@ -114,35 +116,53 @@ final class InputSanitizer
         // Remove Arabic diacritics (tashkeel) and tatweel
         $s = (string) preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $s);
 
-        // Normalize Arabic letter variants
-        $s = str_replace(
-            ['أ', 'إ', 'آ', 'ٱ', 'ى', 'ة', 'ؤ', 'ئ'],
-            ['ا', 'ا', 'ا', 'ا', 'ي', 'ه', 'و', 'ي'],
+        // Fold fullwidth ASCII characters (ａ-ｚ, ０-９) to ASCII
+        $s = (string) preg_replace_callback('/[\x{FF01}-\x{FF5E}]/u', static fn(array $m): string => chr(mb_ord($m[0], 'UTF-8') - 0xFEE0), $s);
+
+        // Fold common Cyrillic/Greek/Persian/Arabic confusable homoglyphs
+        $s = strtr($s, [
+            // Arabic / Persian variants
+            'أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا',
+            'ى' => 'ي', 'ة' => 'ه', 'ؤ' => 'و', 'ئ' => 'ي',
+            'ک' => 'ك', 'ی' => 'ي', 'گ' => 'ك', 'پ' => 'ب',
+            // Cyrillic homoglyphs (lookalikes of Latin letters)
+            'а' => 'a', 'е' => 'e', 'о' => 'o', 'р' => 'p', 'с' => 'c',
+            'х' => 'x', 'у' => 'y', 'і' => 'i', 'к' => 'k', 'м' => 'm',
+            'т' => 't', 'н' => 'h', 'в' => 'b',
+            // Greek homoglyphs
+            'α' => 'a', 'ε' => 'e', 'ο' => 'o', 'ρ' => 'p', 'κ' => 'k', 'τ' => 't', 'υ' => 'u', 'ν' => 'v',
+            // Common leetspeak substitutions
+            '0' => 'o', '1' => 'i', '3' => 'e', '4' => 'a', '5' => 's',
+            '6' => 'g', '7' => 't', '8' => 'b', '@' => 'a', '$' => 's', '!' => 'i',
+        ]);
+
+        // Strip punctuation/symbols inserted inside words (e.g., k*smk -> ksmk, ك*سمك -> كسمك, f.u.c.k -> fuck)
+        $s = (string) preg_replace('/(?<=[\p{L}\p{N}])[._\-*\/\\|+~`^#&]+(?=[\p{L}\p{N}])/u', '', $s);
+
+        // Collapse spaced-out sequences of 3+ single letters (e.g. "f u c k" -> "fuck", "ك س م ك" -> "كسمك")
+        $s = (string) preg_replace_callback(
+            '/(?:^|(?<=\s))([\p{L}])(?:\s+([\p{L}])){2,}(?=\s|$)/u',
+            static fn(array $m): string => (string) preg_replace('/\s+/u', '', $m[0]),
             $s
         );
 
-        // Common leetspeak substitutions
-        $s = strtr($s, [
-            '0' => 'o',
-            '1' => 'i',
-            '3' => 'e',
-            '4' => 'a',
-            '5' => 's',
-            '7' => 't',
-            '@' => 'a',
-            '$' => 's',
-            '!' => 'i',
-        ]);
-
-        // Collapse symbols used to split banned words (e.g., f.u.c.k -> fuck)
-        $s = (string) preg_replace('/(?<=[\p{L}\p{N}])[._\-*\/\\|+]+(?=[\p{L}\p{N}])/u', '', $s);
-
-        // Collapse 3+ repeated characters to 2 (and single for aggressive comparison)
-        $s = (string) preg_replace('/(.)\1{2,}/u', '$1$1', $s);
+        // Collapse 3+ repeated characters to 1 for stronger obfuscation catching
+        $s = (string) preg_replace('/(.)\1{2,}/u', '$1', $s);
 
         // Normalize whitespace
         $s = (string) preg_replace('/\s+/u', ' ', $s);
         return trim($s);
+    }
+
+    /**
+     * Aggressive compact form (strips ALL non-letter/non-number chars and collapses duplicate chars)
+     * to catch extreme evasions like "k * s * m * k" or "فـ*ـك".
+     */
+    public static function normalizeAggressive(string $text): string
+    {
+        $s = self::normalizeForMatching($text);
+        $s = (string) preg_replace('/[^\p{L}\p{N}]+/u', '', $s);
+        return (string) preg_replace('/(.)\1+/u', '$1', $s);
     }
 
     /**

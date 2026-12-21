@@ -57,9 +57,24 @@ final class ProfanityProtection
         $normalize = (int) ($settings['profanity_normalize_obfuscation'] ?? 1) === 1;
         $haystack = $normalize ? InputSanitizer::normalizeForMatching($text) : mb_strtolower($text, 'UTF-8');
 
-        $matched = $this->checkBuiltInLists($haystack, $settings);
+        // Apply per-group/global allowed-word exceptions first to prevent false positives
+        $exceptions = $this->settingsRepo->getProfanityExceptions($chatId, 200);
+        foreach ($exceptions as $exc) {
+            $excNorm = (string) ($exc['normalized_word'] ?? '');
+            if ($excNorm !== '') {
+                $haystack = str_ireplace($excNorm, ' ', $haystack);
+            }
+        }
+        $haystack = trim((string) preg_replace('/\s+/u', ' ', $haystack));
+        if ($haystack === '') {
+            return false;
+        }
+
+        $compact = $normalize ? InputSanitizer::normalizeAggressive($haystack) : '';
+
+        $matched = $this->checkBuiltInLists($haystack, $compact, $settings);
         if (!$matched) {
-            $matched = $this->checkCustomWords($chatId, $haystack, $text);
+            $matched = $this->checkCustomWords($chatId, $haystack, $compact, $text);
         }
 
         if (!$matched) {
@@ -87,7 +102,7 @@ final class ProfanityProtection
     }
 
     /** @param array<string, mixed> $settings */
-    private function checkBuiltInLists(string $haystack, array $settings): bool
+    private function checkBuiltInLists(string $haystack, string $compact, array $settings): bool
     {
         foreach (self::BASELINE_WORDS as $code => $words) {
             if ((int) ($settings["profanity_lang_{$code}"] ?? 0) !== 1) {
@@ -95,18 +110,22 @@ final class ProfanityProtection
             }
             foreach ($words as $word) {
                 $norm = InputSanitizer::normalizeForMatching($word);
-                if ($norm === '') {
-                    continue;
-                }
-                if (str_contains($haystack, $norm) && $this->isWordBoundaryMatch($haystack, $norm, $code)) {
+                if ($norm !== '' && str_contains($haystack, $norm) && $this->isWordBoundaryMatch($haystack, $norm, $code)) {
                     return true;
+                }
+                if ($compact !== '') {
+                    $aggr = InputSanitizer::normalizeAggressive($word);
+                    // Only run aggressive compact matching on longer unambiguous tokens (>= 4 chars) to avoid false positives
+                    if (mb_strlen($aggr, 'UTF-8') >= 4 && mb_strpos($compact, $aggr, 0, 'UTF-8') !== false) {
+                        return true;
+                    }
                 }
             }
         }
         return false;
     }
 
-    private function checkCustomWords(int $chatId, string $haystack, string $rawText): bool
+    private function checkCustomWords(int $chatId, string $haystack, string $compact, string $rawText): bool
     {
         $words = $this->settingsRepo->getBannedWords($chatId, 200);
         foreach ($words as $row) {
@@ -120,6 +139,12 @@ final class ProfanityProtection
             $norm = (string) ($row['normalized_word'] ?? '');
             if ($norm !== '' && mb_strpos($haystack, $norm, 0, 'UTF-8') !== false) {
                 return true;
+            }
+            if ($compact !== '' && $norm !== '') {
+                $aggr = InputSanitizer::normalizeAggressive($norm);
+                if (mb_strlen($aggr, 'UTF-8') >= 4 && mb_strpos($compact, $aggr, 0, 'UTF-8') !== false) {
+                    return true;
+                }
             }
         }
         return false;

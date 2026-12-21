@@ -1,0 +1,471 @@
+Critical Bug Fixes, AI Moderator Improvements, Admin Panel, and Automation Features
+
+1. Critical Fix: AI Commands Must Actually Update Group Security Settings
+
+There is a serious problem with the current AI group-management system.
+
+For example:
+
+1. I open the bot's private chat.
+2. I ask the AI to disable images in one of my groups.
+3. The AI asks for confirmation.
+4. I press Yes.
+5. The AI confirms the operation, but the image protection setting remains unchanged.
+
+This must be completely fixed.
+
+Required behavior
+
+- When an authorized administrator asks the AI to enable or disable a security feature, the AI must execute the actual settings update in the database.
+- A confirmation button must trigger a real backend operation, not just display a success message.
+- After confirmation, update the correct group's security settings immediately.
+- The AI must use the same settings system used by the normal Security Settings menu.
+- The change must appear immediately when I open the group's security settings.
+- Settings must persist after bot restarts.
+- The AI must verify that the database update succeeded before reporting success.
+- If the update fails, clearly explain the failure instead of claiming that the feature was enabled.
+- Always verify that the selected group ID is correct before modifying its settings.
+
+Important: Never implement fake settings buttons. Every setting must be connected to a real database value and a working moderation handler.
+
+2. Critical Fix: Disabled Security Features Must Never Moderate Users
+
+There is another serious issue: some protection features are disabled in the settings, but the bot still mutes users for triggering those protections.
+
+This is incorrect and must be fixed globally.
+
+Required behavior
+
+- Every protection handler must check the actual enabled/disabled state before taking action.
+- If a protection feature is disabled, its handler must not delete messages, mute users, ban users, warn users, or apply any other punishment.
+- Disabled protection modules must not interfere with other protection modules.
+- Each protection must have its own independent database setting.
+- Avoid hardcoded moderation behavior that bypasses the settings system.
+- Check the current settings at the time of processing each message.
+- Make sure cached settings cannot cause the bot to use outdated enabled/disabled values.
+
+Example
+
+If Image Protection is disabled:
+
+- Users can send images normally.
+- The bot must not delete their images.
+- The bot must not mute or warn them because of image protection.
+
+If Link Protection is enabled:
+
+- Link Protection must continue working independently.
+
+Acceptance requirement: Test every protection individually in both enabled and disabled states. A disabled protection must never execute its punishment logic.
+
+3. Advanced AI Moderator: Understand Every Message From Authorized Moderators
+
+I want the AI to monitor and understand every message sent by moderators who have explicitly been authorized to control the AI.
+
+The AI must not only recognize predefined commands. It must understand natural language, context, spelling variations, and the intended moderation action.
+
+Examples of supported instructions
+
+When an authorized moderator replies to a user's message with:
+
+- "Ban him"
+- "Kick him"
+- "Remove this user"
+- "Mute him"
+- "Mute him for three hours"
+- "Unmute him"
+- "Warn this user"
+- "Delete his message"
+
+The AI must understand the intended action and execute it.
+
+It must understand equivalent expressions in every language supported by the bot.
+
+Reply-based moderation workflow
+
+When a moderator replies to a user's message with an instruction:
+
+1. Detect the moderator's message.
+2. Verify that the moderator is authorized to control the AI.
+3. Read the replied-to message and identify its original sender.
+4. Understand the moderator's intended action.
+5. Extract relevant parameters, such as mute duration.
+6. Verify the moderator's permissions and the bot's permissions.
+7. Execute the corresponding Telegram Bot API operation.
+8. Delete the original user's message if requested or required by the configured workflow.
+9. Delete the moderator's command message when configured.
+10. Send a natural confirmation message in the moderator's selected language.
+
+Example: Temporary mute
+
+Moderator replies to a user's message:
+
+"مكتومه وافتح الكتم بعد 3 ساعات"
+
+Expected behavior:
+
+- Identify the original message sender.
+- Mute that user for exactly three hours.
+- Start calculating the duration from the moment the moderator issues the command, not after AI processing or a delayed queue execution.
+- Delete the original user's message according to the moderation workflow.
+- Delete the moderator's command message if this option is enabled.
+- Send a confirmation message.
+
+Example confirmation:
+
+"🔇 تم تقييد المستخدم بنجاح! ⏳ سيتم فك الكتم تلقائياً بعد 3 ساعات."
+
+The confirmation must not be identical every time.
+
+Generate varied, natural confirmation messages with appropriate emojis while preserving the correct action and duration.
+
+Important AI behavior rules
+
+- Do not execute instructions from unauthorized users.
+- Do not treat ordinary conversation as a moderation command without sufficient contextual confidence.
+- If the target user or duration is unclear, ask for clarification.
+- Never invent a target user, duration, or action.
+- Use deterministic PHP authorization and moderation functions for every operation.
+- The AI may interpret intent, but PHP must validate and execute the actual action.
+- Never allow the AI to bypass Telegram permissions, group boundaries, or administrator authorization.
+
+4. Build a Complete Admin Panel With Approximately 30 Working Features
+
+I want a comprehensive admin panel with approximately 30 useful features.
+
+You may research existing GitHub projects and reuse suitable components or architectural ideas, but you must inspect the actual source code, dependencies, compatibility, and license before integrating anything.
+
+The admin panel must be fully functional, not just a collection of buttons.
+
+Suggested GitHub references
+
+Research these projects as potential references:
+
+- Nutgram Admin Panel: https://github.com/abdullajonov-lab/ngap
+- PHP Telegram Bot: https://github.com/php-telegram-bot/core
+- Telegram AutoBot: https://github.com/edge-tec/Telegramautobot
+
+These are reference projects, not automatically compatible drop-in solutions. Evaluate their actual implementation and integrate only components that fit the existing project architecture.
+
+Do not replace the current project with an unrelated framework simply to reuse an admin panel.
+
+Required admin panel sections
+
+Implement a well-organized admin panel with real database integration and working actions.
+
+Suggested features include:
+
+1. Dashboard and system statistics.
+2. Total bot users.
+3. Active users.
+4. Blocked users.
+5. Group and channel statistics.
+6. Mandatory subscription management.
+7. Add mandatory subscription channels.
+8. Add mandatory subscription groups.
+9. Add external website subscription links.
+10. Enable or disable mandatory subscription.
+11. Broadcast messages to all bot users.
+12. Broadcast messages to selected users.
+13. Broadcast messages to groups or channels where supported.
+14. Broadcast progress tracking.
+15. Broadcast cancellation.
+16. Scheduled broadcasts.
+17. Forwarded-message broadcasts.
+18. Media and photo broadcasts.
+19. Video and document broadcasts.
+20. Bot maintenance mode.
+21. Global bot settings.
+22. Manage administrators.
+23. Manage moderator permissions.
+24. Ban and unblock bot users.
+25. View user information.
+26. View bot activity logs.
+27. View error logs.
+28. Manage welcome messages.
+29. Manage automatic replies.
+30. Manage the development/update channel.
+
+You may add more useful features where appropriate.
+
+Mandatory subscription management — detailed requirements
+
+This feature is especially important.
+
+When I open:
+
+Admin Panel → Mandatory Subscription
+
+I must find real controls such as:
+
+- Enable Mandatory Subscription.
+- Disable Mandatory Subscription.
+- Add Channel.
+- Add Group.
+- Add Website Link.
+- Remove Subscription Requirement.
+- View Required Channels and Groups.
+- Check Bot Administrator Status.
+- Test Membership Verification.
+- Edit Subscription Message.
+- Configure Join Buttons.
+- Configure the Verify Subscription button.
+
+Each subscription source must have its own configuration and validation.
+
+Critical channel administrator requirement
+
+A channel must not become an active mandatory subscription requirement until the bot has administrator privileges in that channel.
+
+Required workflow:
+
+1. The administrator adds a channel.
+2. The bot checks its actual Telegram administrator status using the Telegram Bot API.
+3. If the bot is not an administrator, reject activation and clearly explain what needs to be done.
+4. Once the bot becomes an administrator, validate the channel again.
+5. Only then activate the subscription requirement and show it to users.
+
+Do not silently activate an invalid channel.
+
+Mandatory subscription enforcement
+
+Before allowing a user to use any normal bot feature:
+
+- Check membership in every active mandatory channel and group.
+- Check website requirements using the configured verification method, if supported.
+- If the user has not completed the requirements, show the required join buttons and a verification button.
+- After the user presses Verify, check membership again through Telegram.
+- If verification succeeds, continue processing the original request.
+- If verification fails, show the subscription requirement again.
+
+Very important:
+
+Users who have not completed mandatory subscription must not be able to use any bot feature.
+
+This includes:
+
+- AI assistant.
+- Group management commands.
+- Security settings.
+- User tools.
+- Automatic services.
+- Other private bot features.
+
+Do not allow users to bypass mandatory subscription by using callbacks, old messages, direct commands, or alternative bot workflows.
+
+Every relevant update and callback must pass through the mandatory subscription middleware before protected functionality is executed.
+
+Super administrators may have an explicit exemption.
+
+5. Advanced Obfuscated Profanity and Offensive Language Filtering
+
+I want a powerful profanity filter that recognizes how people actually write offensive words to bypass moderation bots.
+
+Many users deliberately modify words using:
+
+- Asterisks: "k*smk"
+- Arabic symbols: "ك*سمك"
+- Mixed characters: "كسمـك"
+- Spaces between letters.
+- Repeated letters.
+- Numbers replacing letters.
+- Special Unicode characters.
+- Diacritics and decorative characters.
+- Similar-looking characters from different alphabets.
+- Partial word obfuscation.
+- Other common bypass techniques.
+
+Required implementation
+
+Build a configurable normalization and detection engine.
+
+It should:
+
+1. Normalize Arabic and other supported scripts carefully.
+2. Remove or normalize irrelevant diacritics and decorative characters.
+3. Detect inserted punctuation and spacing used to bypass filters.
+4. Detect common character substitutions.
+5. Support configurable offensive-word dictionaries.
+6. Support regular expressions and custom moderation patterns.
+7. Support exceptions and allowed-word lists.
+8. Avoid excessive false positives.
+9. Allow administrators to add, edit, and remove filtered expressions.
+10. Allow different filtering rules for different groups.
+
+The filter must recognize obfuscated versions of configured prohibited expressions, not only exact word matches.
+
+6. Critical CAPTCHA Bug: Prevent Duplicate CAPTCHA Messages
+
+There is currently a CAPTCHA problem where the bot sometimes sends two CAPTCHA challenges to the same user consecutively.
+
+This must be fixed.
+
+Required behavior
+
+- A user must have only one active CAPTCHA challenge at a time per group.
+- Before sending a CAPTCHA, check whether an active challenge already exists.
+- Use a database-backed challenge state, not only an in-memory variable.
+- Prevent simultaneous updates from creating duplicate challenges.
+- Use atomic database operations or transactions where appropriate.
+- Add a unique constraint or equivalent protection for active challenges.
+- Repeated join events or duplicate webhook updates must not create additional CAPTCHA messages.
+- If a valid CAPTCHA is already active, do not send another one.
+- Expired challenges must be handled correctly.
+- After successful verification, invalidate the challenge and prevent it from being reused.
+
+Acceptance test: Trigger duplicate or simultaneous join updates for the same user. The bot must send exactly one active CAPTCHA challenge.
+
+7. Multilingual Automatic Replies
+
+I want a fully configurable automatic-reply system.
+
+For example:
+
+- User: "Hello"
+
+- Bot: "Welcome! You're always welcome here ❤️"
+
+- User: "أهلاً"
+
+- Bot: "نورت يا قلبي ❤️"
+
+The bot must support automatic replies in all languages supported by the project.
+
+Language-aware reply behavior
+
+- Detect the language of the incoming message when automatic language detection is enabled.
+- Respond in the same language as the user's message.
+- Support Arabic, English, Spanish, Simplified Chinese, Russian, and all other configured languages.
+- Do not return Arabic replies to Chinese messages or English replies to Arabic messages.
+- Allow administrators to create custom replies for specific words, phrases, or patterns.
+- Support multiple possible responses for the same trigger.
+- Randomly select an appropriate response to avoid repetitive replies.
+- Support enabling and disabling individual triggers.
+- Support group-specific automatic replies.
+- Prevent automatic replies from creating endless bot-to-bot or bot-to-message loops.
+
+GitHub reply collections
+
+Research suitable open-source GitHub projects containing automatic replies, chatbot response collections, multilingual phrases, or conversational datasets.
+
+Reuse suitable content only after checking its license and compatibility.
+
+Do not copy an entire repository blindly. Integrate useful, properly attributed data and adapt it to the bot's architecture.
+
+Automatic reply management
+
+Add a complete section inside the group settings:
+
+Automatic Replies
+
+Include:
+
+- Enable / Disable.
+- Add Trigger.
+- Edit Trigger.
+- Delete Trigger.
+- Add Response.
+- Add Multiple Responses.
+- Configure Language.
+- Configure Reply Mode.
+- View Existing Replies.
+- Import and export supported reply collections.
+
+8. Development / Updates Channel Management
+
+Add a dedicated section in the admin panel:
+
+Admin Panel → Bot Settings → Development Channel
+
+It must allow the authorized administrator to:
+
+- Add a development channel.
+- Change the development channel.
+- Remove the development channel.
+- Enable or disable the development channel button.
+- Customize the button label in every supported language.
+- Configure the channel URL.
+- Preview the button before saving.
+
+The development channel must be displayed only in the locations where it is configured to appear.
+
+Do not hardcode the channel username or URL in multiple source files.
+
+Store its configuration in the database and load it dynamically.
+
+9. Database and Architecture Requirements
+
+All new features must be properly integrated into the existing PHP and MySQL/MariaDB architecture.
+
+Requirements:
+
+- Create proper database tables for all new functionality.
+- Use migrations that are safe to run more than once.
+- Preserve existing user, group, and security settings.
+- Use prepared statements and PDO.
+- Use database transactions for operations that require multiple related updates.
+- Add appropriate indexes and unique constraints.
+- Avoid duplicate records and inconsistent states.
+- Keep group settings separate from global bot settings.
+- Keep user preferences separate from group preferences.
+- Store broadcast jobs and their delivery status.
+- Store CAPTCHA challenge state and expiration.
+- Store automatic-reply triggers and responses.
+- Store mandatory subscription sources and their verification status.
+- Store AI moderation actions and their results.
+- Record errors without exposing bot tokens, API keys, or other secrets.
+
+Do not delete existing production data during migrations.
+
+10. Testing and Acceptance Criteria
+
+Do not consider this work complete just because the menus and buttons appear.
+
+Every feature must be tested against the actual database and Telegram Bot API.
+
+Mandatory tests
+
+- [ ] Asking AI to enable Image Protection updates the real database setting.
+- [ ] Asking AI to disable Image Protection updates the real database setting.
+- [ ] The updated value appears in the normal Security Settings menu.
+- [ ] Disabled protection features never punish users.
+- [ ] Enabled protection features continue working independently.
+- [ ] Authorized moderators can issue natural-language moderation commands.
+- [ ] Unauthorized users cannot issue AI moderation commands.
+- [ ] Reply-based ban, kick, mute, unmute, and warning commands work correctly.
+- [ ] Temporary mute duration starts from the original command time.
+- [ ] Original user messages and moderator command messages follow the configured deletion workflow.
+- [ ] AI confirmation messages are multilingual and naturally varied.
+- [ ] Mandatory subscription cannot be activated for a channel where the bot lacks administrator privileges.
+- [ ] Users cannot access protected bot functionality before completing mandatory subscription.
+- [ ] Membership is checked again when the user presses Verify.
+- [ ] Obfuscated profanity variations are detected.
+- [ ] Allowed-word exceptions work correctly.
+- [ ] Only one active CAPTCHA is sent to each user per group.
+- [ ] Duplicate webhook updates do not generate duplicate CAPTCHA messages.
+- [ ] Automatic replies work in every configured language.
+- [ ] Multiple responses can be configured for the same trigger.
+- [ ] Development channel settings can be changed without editing source code.
+- [ ] Broadcasts support progress tracking and cancellation.
+- [ ] Admin actions are restricted to authorized administrators.
+- [ ] All settings persist after restarting the bot.
+- [ ] No menu option is presented as functional unless its backend implementation exists.
+
+11. Final Implementation Rules
+
+1. Inspect the existing project before making changes.
+2. Identify the root cause of each bug instead of applying superficial workarounds.
+3. Reuse existing architecture and database structures wherever appropriate.
+4. Research GitHub projects for reusable, compatible, properly licensed components.
+5. Do not replace working project components unnecessarily.
+6. Do not create fake buttons, placeholder features, or simulated success responses.
+7. Every button must execute its actual backend operation.
+8. Every toggle must update and read its real database value.
+9. Every moderation feature must respect group-specific settings and permissions.
+10. Every AI action must pass through deterministic PHP authorization and validation.
+11. Implement proper error handling, logging, and rollback behavior.
+12. Test the complete workflow, including failure cases.
+13. Preserve all previously requested project features and requirements.
+14. Do not remove existing functionality while adding these improvements.
+
+The main objective is a fully working, reliable Telegram group-management and protection bot — not just an attractive interface. Every feature must work in real Telegram groups and private chats, with persistent database-backed settings and verified execution.

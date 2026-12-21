@@ -216,7 +216,7 @@ final class AdvancedProtection
      */
     public function evaluateCustomRules(int $chatId, array $message, array $settings, string $lang): bool
     {
-        if ((int) ($settings['custom_rules_enabled'] ?? 1) !== 1) {
+        if ((int) ($settings['custom_rules_enabled'] ?? 0) !== 1) {
             return false;
         }
         $text = (string) ($message['text'] ?? $message['caption'] ?? '');

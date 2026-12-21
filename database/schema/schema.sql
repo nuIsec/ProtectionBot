@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS `users` (
     `is_global_admin` TINYINT(1) NOT NULL DEFAULT 0,
     `is_owner` TINYINT(1) NOT NULL DEFAULT 0,
     `is_banned_globally` TINYINT(1) NOT NULL DEFAULT 0,
+    `is_bot_banned` TINYINT(1) NOT NULL DEFAULT 0,
+    `banned_reason` VARCHAR(255) NULL,
+    `last_private_at` DATETIME NULL,
     `first_seen_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `last_seen_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -351,10 +354,12 @@ CREATE TABLE IF NOT EXISTS `captcha_challenges` (
     `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
     `max_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 3,
     `status` ENUM('pending','passed','failed','expired') NOT NULL DEFAULT 'pending',
+    `active_key` VARCHAR(64) NULL,
     `expires_at` DATETIME NOT NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `resolved_at` DATETIME NULL,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uq_captcha_active_key` (`active_key`),
     KEY `idx_captcha_pending` (`chat_id`, `user_id`, `status`),
     KEY `idx_captcha_expiry` (`status`, `expires_at`),
     CONSTRAINT `fk_captcha_challenges_chat` FOREIGN KEY (`chat_id`) REFERENCES `groups` (`chat_id`) ON DELETE CASCADE
@@ -808,5 +813,120 @@ INSERT IGNORE INTO `start_screen_buttons` (`slot_key`, `button_type`, `action_va
     ('lang',         'callback', 'm:lang',     NULL, 2, 1, 1),
     ('bot_settings', 'callback', 'm:bot',      NULL, 3, 0, 1),
     ('help',         'callback', 'm:help',     NULL, 3, 1, 1);
+
+-- ---------------------------------------------------------------------------
+-- 006: V3 Features (Profanity Exceptions, Mandatory Sub, Broadcasts, Auto-Replies, Dev Channel)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `profanity_exceptions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `chat_id` BIGINT NULL,
+    `word` VARCHAR(191) NOT NULL,
+    `normalized_word` VARCHAR(191) NOT NULL,
+    `added_by` BIGINT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_prof_exc_chat` (`chat_id`, `normalized_word`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `mandatory_subscriptions` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `source_type` ENUM('channel','group','website') NOT NULL DEFAULT 'channel',
+    `chat_id` BIGINT NULL,
+    `username` VARCHAR(100) NULL,
+    `title` VARCHAR(160) NOT NULL,
+    `url` VARCHAR(512) NOT NULL,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
+    `bot_is_admin` TINYINT(1) NOT NULL DEFAULT 0,
+    `last_checked_at` DATETIME NULL,
+    `sort_order` INT UNSIGNED NOT NULL DEFAULT 0,
+    `added_by` BIGINT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_msub_active` (`is_active`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `broadcast_jobs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `created_by` BIGINT NOT NULL,
+    `target_scope` ENUM('all_users','selected_users','groups','all') NOT NULL DEFAULT 'all_users',
+    `target_ids_json` JSON NULL,
+    `content_type` ENUM('text','photo','video','document','forward') NOT NULL DEFAULT 'text',
+    `text_content` TEXT NULL,
+    `media_file_id` VARCHAR(255) NULL,
+    `forward_from_chat_id` BIGINT NULL,
+    `forward_message_id` BIGINT NULL,
+    `status` ENUM('pending','scheduled','running','completed','cancelled','failed') NOT NULL DEFAULT 'pending',
+    `scheduled_at` DATETIME NULL,
+    `total_targets` INT UNSIGNED NOT NULL DEFAULT 0,
+    `sent_count` INT UNSIGNED NOT NULL DEFAULT 0,
+    `failed_count` INT UNSIGNED NOT NULL DEFAULT 0,
+    `last_offset` INT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `completed_at` DATETIME NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_bc_status_sched` (`status`, `scheduled_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `broadcast_logs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `job_id` BIGINT UNSIGNED NOT NULL,
+    `target_id` BIGINT NOT NULL,
+    `status` ENUM('sent','failed') NOT NULL,
+    `error_message` VARCHAR(255) NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_bc_logs_job` (`job_id`, `status`),
+    CONSTRAINT `fk_bc_logs_job` FOREIGN KEY (`job_id`) REFERENCES `broadcast_jobs` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `auto_replies` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `chat_id` BIGINT NULL,
+    `trigger_text` VARCHAR(255) NOT NULL,
+    `normalized_trigger` VARCHAR(255) NOT NULL,
+    `match_type` ENUM('contains','exact','starts_with','regex') NOT NULL DEFAULT 'contains',
+    `language_code` VARCHAR(10) NULL,
+    `reply_mode` ENUM('reply','message') NOT NULL DEFAULT 'reply',
+    `is_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+    `added_by` BIGINT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_auto_replies_chat` (`chat_id`, `is_enabled`, `language_code`),
+    KEY `idx_auto_replies_norm` (`normalized_trigger`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `auto_reply_responses` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `reply_id` BIGINT UNSIGNED NOT NULL,
+    `response_text` TEXT NOT NULL,
+    `language_code` VARCHAR(10) NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_auto_reply_resp_parent` (`reply_id`, `language_code`),
+    CONSTRAINT `fk_auto_reply_resp_parent` FOREIGN KEY (`reply_id`) REFERENCES `auto_replies` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `dev_channel_settings` (
+    `id` TINYINT UNSIGNED NOT NULL,
+    `is_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+    `channel_username` VARCHAR(100) NULL,
+    `channel_url` VARCHAR(512) NULL,
+    `labels_json` JSON NULL,
+    `show_on_start` TINYINT(1) NOT NULL DEFAULT 1,
+    `show_on_help` TINYINT(1) NOT NULL DEFAULT 1,
+    `updated_by` BIGINT NULL,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `dev_channel_settings` (`id`, `is_enabled`, `channel_username`, `channel_url`, `labels_json`, `show_on_start`, `show_on_help`)
+VALUES (1, 0, NULL, NULL, NULL, 1, 1);
+
+INSERT IGNORE INTO `bot_settings` (`setting_key`, `setting_value`, `value_type`) VALUES
+    ('mandatory_sub_enabled', '0', 'bool'),
+    ('mandatory_sub_message_json', '{}', 'json'),
+    ('global_auto_replies_enabled', '1', 'bool');
 
 SET FOREIGN_KEY_CHECKS = 1;

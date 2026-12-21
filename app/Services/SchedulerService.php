@@ -36,7 +36,8 @@ final class SchedulerService
         private readonly ConversationService $conversation,
         private readonly Logger $logger,
         private readonly int $logRetentionDays = 30,
-        private readonly int $webhookLogRetentionDays = 7
+        private readonly int $webhookLogRetentionDays = 7,
+        private readonly ?BroadcastService $broadcastService = null
     ) {}
 
     /**
@@ -89,6 +90,15 @@ final class SchedulerService
             }
         }
 
+        if ($this->broadcastService !== null) {
+            try {
+                $processed += $this->broadcastService->runDueJobs(40);
+            } catch (\Throwable $e) {
+                $this->logger->error('Scheduled broadcast runner failed', ['error' => $e->getMessage()]);
+                $failed++;
+            }
+        }
+
         $cleaned = $this->cleanupExpiredRecords();
 
         return [
@@ -133,7 +143,7 @@ final class SchedulerService
                         return; // Already passed or failed
                     }
                     $this->db->execute(
-                        "UPDATE `captcha_challenges` SET `status` = 'expired', `resolved_at` = UTC_TIMESTAMP() WHERE `id` = :id",
+                        "UPDATE `captcha_challenges` SET `status` = 'expired', `active_key` = NULL, `resolved_at` = UTC_TIMESTAMP() WHERE `id` = :id AND `status` = 'pending'",
                         [':id' => $challengeId]
                     );
                     if (!empty($row['message_id'])) {

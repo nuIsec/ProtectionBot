@@ -16,6 +16,11 @@ final class StatsRepository
         return [
             'groups' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `groups` WHERE `is_active` = 1') ?? 0),
             'users' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `users` WHERE `is_bot` = 0') ?? 0),
+            'active_users' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `users` WHERE `is_bot` = 0 AND `last_seen_at` >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)') ?? 0),
+            'blocked_users' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `users` WHERE `is_bot_banned` = 1') ?? 0),
+            'channels' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `mandatory_subscriptions` WHERE `source_type` = "channel" AND `is_active` = 1') ?? 0),
+            'broadcasts' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `broadcast_jobs`') ?? 0),
+            'auto_replies' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `auto_replies` WHERE `is_enabled` = 1') ?? 0),
             'messages_processed' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `message_logs`') ?? 0),
             'messages_deleted' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `message_logs` WHERE `action_taken` = "deleted"') ?? 0),
             'warnings' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `user_warnings`') ?? 0),
@@ -28,6 +33,12 @@ final class StatsRepository
             'spam_events' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `message_logs` WHERE `module` = "antispam"') ?? 0),
             'flood_events' => (int) ($this->db->fetchColumn('SELECT COUNT(*) FROM `message_logs` WHERE `module` = "antiflood"') ?? 0),
         ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listRecentAuditLogs(int $limit = 12): array
+    {
+        return $this->db->fetchAll("SELECT * FROM `audit_logs` ORDER BY `id` DESC LIMIT {$limit}");
     }
 
     /** @return array<string, int> */

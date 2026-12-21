@@ -8,10 +8,15 @@ use App\Admin\AdminPanel;
 use App\Admin\AiPanel;
 use App\Admin\GroupPanel;
 use App\Admin\UserManagement;
+use App\Admin\V3AdminPanel;
 use App\AI\AIManager;
 use App\AI\PrivateAssistant;
 use App\Database\Repositories\AiRepository;
+use App\Database\Repositories\AutoReplyRepository;
+use App\Database\Repositories\BroadcastRepository;
+use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\GroupRepository;
+use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\SettingsRepository;
 use App\Database\Repositories\StartScreenRepository;
 use App\Database\Repositories\UserRepository;
@@ -20,7 +25,9 @@ use App\Security\Authorization;
 use App\Security\Crypto;
 use App\Security\InputSanitizer;
 use App\Security\RateLimiter;
+use App\Services\BroadcastService;
 use App\Services\ConversationService;
+use App\Services\MandatorySubMiddleware;
 use App\Telegram\BotClient;
 use App\Telegram\Keyboard;
 
@@ -48,7 +55,14 @@ final class PrivateHandler
         private readonly UserManagement $userMgmt,
         private readonly Authorization $auth,
         private readonly RateLimiter $rateLimiter,
-        private readonly Translator $translator
+        private readonly Translator $translator,
+        private readonly V3AdminPanel $v3Panel,
+        private readonly MandatorySubMiddleware $msubMiddleware,
+        private readonly MandatorySubRepository $msubRepo,
+        private readonly BroadcastRepository $bcRepo,
+        private readonly BroadcastService $bcService,
+        private readonly AutoReplyRepository $arRepo,
+        private readonly DevChannelRepository $dcRepo
     ) {}
 
     /**
@@ -65,9 +79,20 @@ final class PrivateHandler
         }
 
         $this->userRepo->upsertFromTelegram($from);
+        $this->userRepo->touchLastPrivate($userId);
         $lang = $this->translator->normalizeLang($this->userRepo->getLanguage($userId));
 
+        if (!$this->auth->isSuperAdmin($userId) && $this->userRepo->isBotBanned($userId)) {
+            $this->bot->sendMessage($chatId, $this->translator->get('common.unauthorized', $lang));
+            return;
+        }
+
         if (!$this->rateLimiter->allow("priv:{$userId}", 30, 60)) {
+            return;
+        }
+
+        // Enforce mandatory subscription for non-super-admins on all private interactions
+        if (!$this->msubMiddleware->enforcePrivate($userId, $chatId, $lang)) {
             return;
         }
 
@@ -149,6 +174,16 @@ final class PrivateHandler
             $this->startScreenRepo->setCurrentImage($fileId, $userId);
             $this->bot->sendMessage($chatId, $this->translator->get('ss.image_updated', $lang));
             $this->adminPanel->showWelcomeImageMenu($userId, $chatId, null, $lang);
+            return;
+        }
+
+        // Super-admin Broadcast compose step accepts text, photo, video, document, or forwarded messages
+        if ($key === 'bc_compose') {
+            if (!$this->auth->isSuperAdmin($userId)) {
+                $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                return;
+            }
+            $this->handleBroadcastCompose($userId, $chatId, $message, $ctx, $lang);
             return;
         }
 
@@ -416,6 +451,226 @@ final class PrivateHandler
                 $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
                 $this->adminPanel->showStartButtonsList($userId, $chatId, null, $lang);
                 return;
+
+            case 'ms_add_ch':
+            case 'ms_add_gr':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $srcType = $key === 'ms_add_gr' ? 'group' : 'channel';
+                $check = $this->msubMiddleware->verifyBotIsAdmin($text);
+                if (!$check['ok'] || $check['chat_id'] === null || $check['url'] === '') {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+                    return;
+                }
+                $isAdmin = $check['is_admin'];
+                $this->msubRepo->addSource($srcType, $check['chat_id'], $check['username'], $check['title'], $check['url'], $userId, $isAdmin, $isAdmin);
+                $this->bot->sendMessage($chatId, $this->translator->get($isAdmin ? 'ms.added' : 'ms.bot_not_admin', $lang));
+                $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'ms_add_wb':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                if (str_contains($text, '|')) {
+                    [$title, $url] = array_map('trim', explode('|', $text, 2));
+                    if ($this->msubRepo->addSource('website', null, null, $title, $url, $userId, true, true) !== null) {
+                        $this->bot->sendMessage($chatId, $this->translator->get('ms.added', $lang));
+                        $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'ms_msg':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $rawJson = $this->settingsRepo->getBotSetting('mandatory_sub_message_json', '{}') ?? '{}';
+                $map = json_decode($rawJson, true);
+                if (!is_array($map)) {
+                    $map = [];
+                }
+                $map[$lang] = InputSanitizer::cleanText($text, 1000);
+                $this->settingsRepo->setBotSetting('mandatory_sub_message_json', (string) json_encode($map, JSON_UNESCAPED_UNICODE), $userId, 'json');
+                $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'bc_selected_ids':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                preg_match_all('/\b\d{5,20}\b/', $text, $matches);
+                $ids = array_values(array_unique(array_map('intval', $matches[0] ?? [])));
+                if ($ids === []) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    $this->v3Panel->showBroadcastHub($userId, $chatId, null, $lang);
+                    return;
+                }
+                $this->conversation->set($userId, 'bc_compose', null, ['scope' => 'selected_users', 'target_ids' => $ids]);
+                $kb = Keyboard::make()->back($this->translator->get('common.cancel', $lang), 'bc:hub');
+                $this->bot->sendMessage($chatId, $this->translator->get('bc.prompt_content', $lang), ['reply_markup' => $kb->toArray()]);
+                return;
+
+            case 'dc_set':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $clean = trim($text);
+                $username = null;
+                $url = null;
+                if (str_starts_with($clean, 'https://') || str_starts_with($clean, 'http://')) {
+                    $url = $clean;
+                    if (preg_match('#^https?://t\.me/([A-Za-z0-9_]{3,64})#i', $clean, $um)) {
+                        $username = $um[1];
+                    }
+                } else {
+                    $username = ltrim($clean, '@');
+                    if (!preg_match('/^[A-Za-z0-9_]{3,64}$/', $username)) {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                        $this->v3Panel->showDevChannelHub($userId, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $ok = $this->dcRepo->setChannel($username, $url, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get($ok ? 'common.saved' : 'common.invalid_input', $lang));
+                $this->v3Panel->showDevChannelHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'dc_lbl':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $targetLang = $this->translator->normalizeLang((string) ($ctx['lang'] ?? $lang));
+                $this->dcRepo->setLabel($targetLang, trim($text) === '-' ? null : $text, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                $this->v3Panel->showDevChannelHub($userId, $chatId, null, $lang);
+                return;
+
+            case 'ad_add_admin':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $targetId = $this->resolveUserId($text);
+                if ($targetId > 0) {
+                    $this->userRepo->setGlobalAdmin($targetId, true);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                } else {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                }
+                $this->v3Panel->showGlobalAdmins($userId, $chatId, null, $lang);
+                return;
+
+            case 'ad_ban_user':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $parts = preg_split('/\s+/', trim($text), 2) ?: [];
+                $targetId = $this->resolveUserId($parts[0] ?? '');
+                $reason = isset($parts[1]) ? InputSanitizer::cleanText($parts[1], 240) : null;
+                if ($targetId > 0 && !$this->auth->isSuperAdmin($targetId)) {
+                    $this->userRepo->setBotBanned($targetId, true, $reason);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                } else {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                }
+                $this->v3Panel->showBannedUsers($userId, $chatId, null, $lang);
+                return;
+
+            case 'ad_lookup_user':
+                if (!$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $targetId = $this->resolveUserId($text);
+                $user = $targetId > 0 ? $this->userRepo->findByTelegramId($targetId) : null;
+                if ($user === null) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    return;
+                }
+                $info = $this->translator->get('ad.user_info', $lang, [
+                    'id' => (int) $user['telegram_id'],
+                    'name' => InputSanitizer::escapeHtml(trim((string) ($user['first_name'] ?? '') . ' ' . (string) ($user['last_name'] ?? ''))),
+                    'username' => !empty($user['username']) ? '@' . InputSanitizer::escapeHtml((string) $user['username']) : '-',
+                    'lang' => strtoupper((string) ($user['language_code'] ?? 'ar')),
+                    'banned' => $this->translator->get(((int) ($user['is_bot_banned'] ?? 0)) === 1 ? 'common.on' : 'common.off', $lang),
+                    'admin' => $this->translator->get(((int) ($user['is_global_admin'] ?? 0)) === 1 ? 'common.on' : 'common.off', $lang),
+                    'seen' => (string) ($user['last_seen_at'] ?? '-'),
+                ]);
+                $kb = Keyboard::make()->back($this->translator->get('common.back', $lang), 'ad:bans');
+                $this->adminPanel->render($chatId, null, $info, $kb, $lang);
+                return;
+
+            case 'ar_add':
+                $scopeGid = (int) ($ctx['scope_gid'] ?? ($groupId ?? 0));
+                if ($scopeGid === 0 && !$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $parts = array_map('trim', explode('|', $text));
+                if (count($parts) >= 2 && $parts[0] !== '' && $parts[1] !== '') {
+                    $matchType = isset($parts[2]) && in_array(strtolower($parts[2]), ['contains', 'exact', 'starts_with', 'regex'], true)
+                        ? strtolower($parts[2]) : 'contains';
+                    $trLang = isset($parts[3]) && in_array(strtolower($parts[3]), ['ar', 'en', 'es', 'zh', 'ru'], true)
+                        ? strtolower($parts[3]) : null;
+                    $rid = $this->arRepo->addTrigger($scopeGid === 0 ? null : $scopeGid, $parts[0], $matchType, $trLang, 'reply', $userId);
+                    if ($rid !== null) {
+                        $this->arRepo->addResponse($rid, $parts[1], $trLang);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                        $this->v3Panel->showAutoRepliesList($scopeGid, $chatId, null, $lang);
+                        return;
+                    }
+                }
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                $this->v3Panel->showAutoRepliesList($scopeGid, $chatId, null, $lang);
+                return;
+
+            case 'ar_add_resp':
+                $scopeGid = (int) ($ctx['scope_gid'] ?? ($groupId ?? 0));
+                if ($scopeGid === 0 && !$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $replyId = (int) ($ctx['reply_id'] ?? 0);
+                $ok = $replyId > 0 && $this->arRepo->addResponse($replyId, $text, null);
+                $this->bot->sendMessage($chatId, $this->translator->get($ok ? 'common.saved' : 'common.invalid_input', $lang));
+                $this->v3Panel->showAutoReplyDetail($scopeGid, $replyId, $chatId, null, $lang);
+                return;
+
+            case 'ar_import':
+                $scopeGid = (int) ($ctx['scope_gid'] ?? ($groupId ?? 0));
+                if ($scopeGid === 0 && !$this->auth->isSuperAdmin($userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                    return;
+                }
+                $imported = $this->arRepo->importJson($scopeGid === 0 ? null : $scopeGid, $text, $userId);
+                $this->bot->sendMessage($chatId, $this->translator->get('ar.imported', $lang, ['count' => $imported]));
+                $this->v3Panel->showAutoRepliesList($scopeGid, $chatId, null, $lang);
+                return;
+
+            case 'pe_add':
+                if ($groupId !== null && $this->settingsRepo->addProfanityException($groupId, $text, $userId)) {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                } else {
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                }
+                if ($groupId !== null) {
+                    $this->v3Panel->showProfanityExceptions($groupId, $chatId, null, $lang);
+                }
+                return;
         }
 
         $kb = Keyboard::make()->back($this->translator->get('common.home', $lang), 'm:home');
@@ -462,5 +717,80 @@ final class PrivateHandler
         }
         $user = $this->userRepo->findByUsername($t);
         return $user !== null ? (int) $user['telegram_id'] : 0;
+    }
+
+    /**
+     * Parses a broadcast compose message (text, photo, video, document, or forward) and optional trailing schedule tag.
+     *
+     * @param array<string, mixed> $message
+     * @param array<string, mixed> $ctx
+     */
+    private function handleBroadcastCompose(int $userId, int $chatId, array $message, array $ctx, string $lang): void
+    {
+        $scope = (string) ($ctx['scope'] ?? 'all_users');
+        $targetIds = isset($ctx['target_ids']) && is_array($ctx['target_ids']) ? array_values(array_map('intval', $ctx['target_ids'])) : null;
+
+        $contentType = 'text';
+        $textContent = null;
+        $mediaFileId = null;
+        $fwdChatId = null;
+        $fwdMsgId = null;
+        $scheduledAt = null;
+
+        if (!empty($message['forward_from_chat']['id']) && !empty($message['forward_from_message_id'])) {
+            $contentType = 'forward';
+            $fwdChatId = (int) $message['forward_from_chat']['id'];
+            $fwdMsgId = (int) $message['forward_from_message_id'];
+        } elseif (!empty($message['photo']) && is_array($message['photo'])) {
+            $contentType = 'photo';
+            $mediaFileId = $this->extractValidTelegramPhotoId($message);
+            $textContent = isset($message['caption']) ? (string) $message['caption'] : '';
+        } elseif (!empty($message['video']['file_id'])) {
+            $contentType = 'video';
+            $mediaFileId = (string) $message['video']['file_id'];
+            $textContent = isset($message['caption']) ? (string) $message['caption'] : '';
+        } elseif (!empty($message['document']['file_id'])) {
+            $contentType = 'document';
+            $mediaFileId = (string) $message['document']['file_id'];
+            $textContent = isset($message['caption']) ? (string) $message['caption'] : '';
+        } else {
+            $textContent = trim((string) ($message['text'] ?? ''));
+            if ($textContent === '') {
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                $this->v3Panel->showBroadcastHub($userId, $chatId, null, $lang);
+                return;
+            }
+        }
+
+        // Optional trailing schedule syntax: |schedule:YYYY-MM-DD HH:MM (UTC)
+        if ($textContent !== null && preg_match('/\s*\|schedule:(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})\s*$/i', $textContent, $sm)) {
+            $dt = str_replace('T', ' ', $sm[1]) . ':00';
+            $ts = strtotime($dt . ' UTC');
+            if ($ts !== false && $ts > time()) {
+                $scheduledAt = gmdate('Y-m-d H:i:s', $ts);
+                $textContent = trim(substr($textContent, 0, -strlen($sm[0])));
+            }
+        }
+
+        if ($contentType === 'photo' && $mediaFileId === null) {
+            $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+            $this->v3Panel->showBroadcastHub($userId, $chatId, null, $lang);
+            return;
+        }
+
+        $jobId = $this->bcRepo->createJob($userId, $scope, $contentType, $textContent, $mediaFileId, $fwdChatId, $fwdMsgId, $targetIds, $scheduledAt);
+
+        if ($scheduledAt === null) {
+            $res = $this->bcService->processJob($jobId, 40);
+            $this->bot->sendMessage($chatId, $this->translator->get('bc.done', $lang, [
+                'id' => $jobId,
+                'sent' => $res['sent'],
+                'failed' => $res['failed'],
+                'total' => $res['total'],
+            ]));
+        } else {
+            $this->bot->sendMessage($chatId, $this->translator->get('bc.queued', $lang, ['id' => $jobId]));
+        }
+        $this->v3Panel->showBroadcastDetail($userId, $jobId, $chatId, null, $lang);
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Handlers;
 
+use App\Database\Connection;
 use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\SettingsRepository;
 use App\Database\Repositories\UserRepository;
@@ -20,6 +21,7 @@ use App\Telegram\BotClient;
 final class MembershipHandler
 {
     public function __construct(
+        private readonly Connection $db,
         private readonly BotClient $bot,
         private readonly GroupRepository $groupRepo,
         private readonly UserRepository $userRepo,
@@ -115,13 +117,35 @@ final class MembershipHandler
      */
     public function onMemberJoined(int $chatId, array $member, array $inviter = []): void
     {
+        $userId = (int) ($member['id'] ?? 0);
+        if ($userId <= 0) {
+            return;
+        }
+
+        // Deduplicate simultaneous Telegram `chat_member` + `new_chat_members` join deliveries (60s window)
+        $alreadyHandled = (int) ($this->db->fetchColumn(
+            "SELECT COUNT(*) FROM `flood_tracker`
+             WHERE `chat_id` = :cid AND `user_id` = :uid AND `event_type` = 'join_dedup'
+               AND `created_at` >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND)",
+            [':cid' => $chatId, ':uid' => $userId]
+        ) ?? 0);
+        if ($alreadyHandled > 0) {
+            return;
+        }
+        $this->db->execute(
+            "INSERT INTO `flood_tracker` (`chat_id`, `user_id`, `event_type`, `fingerprint`) VALUES (:cid, :uid, 'join_dedup', NULL)",
+            [':cid' => $chatId, ':uid' => $userId]
+        );
+
         $this->userRepo->upsertFromTelegram($member);
         $prot = $this->settingsRepo->getProtection($chatId);
 
-        // Block unwanted bots if enabled
-        if (!empty($member['is_bot']) && (int) ($prot['account_block_bots'] ?? 1) === 1) {
-            $inviterId = (int) ($inviter['id'] ?? 0);
-            $this->bot->banChatMember($chatId, (int) $member['id']);
+        // Block unwanted bots ONLY when account protection is enabled AND account_block_bots is enabled
+        if (!empty($member['is_bot'])
+            && (int) ($prot['account_enabled'] ?? 0) === 1
+            && (int) ($prot['account_block_bots'] ?? 0) === 1
+        ) {
+            $this->bot->banChatMember($chatId, $userId);
             return;
         }
 

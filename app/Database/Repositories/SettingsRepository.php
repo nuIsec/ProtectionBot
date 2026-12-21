@@ -218,6 +218,50 @@ final class SettingsRepository
         $this->db->execute('DELETE FROM `banned_words` WHERE `id` = :id AND `chat_id` = :cid', [':id' => $wordId, ':cid' => $chatId]);
     }
 
+    // ---- Profanity Exceptions (Allowlist) ----
+
+    /** @return list<array<string, mixed>> */
+    public function getProfanityExceptions(int $chatId, int $limit = 200): array
+    {
+        return $this->db->fetchAll(
+            "SELECT * FROM `profanity_exceptions` WHERE `chat_id` = :cid OR `chat_id` IS NULL ORDER BY `id` DESC LIMIT {$limit}",
+            [':cid' => $chatId]
+        );
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listProfanityExceptions(int $chatId, int $page = 1, int $perPage = 10): array
+    {
+        $offset = max(0, ($page - 1) * $perPage);
+        return $this->db->fetchAll(
+            "SELECT * FROM `profanity_exceptions` WHERE `chat_id` = :cid ORDER BY `id` DESC LIMIT {$perPage} OFFSET {$offset}",
+            [':cid' => $chatId]
+        );
+    }
+
+    public function addProfanityException(?int $chatId, string $word, int $addedBy): bool
+    {
+        $trimmed = InputSanitizer::cleanText($word, 190);
+        if ($trimmed === '') {
+            return false;
+        }
+        $norm = InputSanitizer::normalizeForMatching($trimmed);
+        if ($norm === '') {
+            return false;
+        }
+        $this->db->execute(
+            'INSERT INTO `profanity_exceptions` (`chat_id`, `word`, `normalized_word`, `added_by`)
+             VALUES (:cid, :word, :norm, :by)',
+            [':cid' => $chatId, ':word' => $trimmed, ':norm' => $norm, ':by' => $addedBy]
+        );
+        return true;
+    }
+
+    public function removeProfanityException(int $chatId, int $excId): void
+    {
+        $this->db->execute('DELETE FROM `profanity_exceptions` WHERE `id` = :id AND `chat_id` = :cid', [':id' => $excId, ':cid' => $chatId]);
+    }
+
     // ---- Domains (Allowlist / Blocklist) ----
 
     /** @return list<array<string, mixed>> */

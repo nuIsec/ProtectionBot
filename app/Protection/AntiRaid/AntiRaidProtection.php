@@ -56,6 +56,15 @@ final class AntiRaidProtection
         );
 
         $alreadyActive = (int) ($settings['antiraid_active'] ?? 0) === 1;
+        if ($alreadyActive && !empty($settings['antiraid_active_until'])) {
+            $untilTs = strtotime((string) $settings['antiraid_active_until'] . ' UTC');
+            if ($untilTs !== false && $untilTs <= time()) {
+                $alreadyActive = false;
+                $this->settingsRepo->updateProtectionField($chatId, 'antiraid_active', 0);
+                $this->settingsRepo->updateProtectionField($chatId, 'antiraid_active_until', null);
+                $this->groupRepo->setLockdown($chatId, false, null);
+            }
+        }
         $threshold = max(3, (int) ($settings['antiraid_join_threshold'] ?? 8));
         $windowSec = max(10, (int) ($settings['antiraid_window_seconds'] ?? 30));
 

@@ -27,6 +27,7 @@ if (is_file($composerAutoload)) {
 }
 
 use App\AI\ActionParser;
+use App\AI\PrivateAssistant;
 use App\Core\Config;
 use App\Core\Env;
 use App\Database\Connection;
@@ -34,9 +35,11 @@ use App\Languages\Translator;
 use App\Moderation\DurationParser;
 use App\Security\Crypto;
 use App\Security\InputSanitizer;
+use App\Services\AutoReplyService;
 use App\Telegram\BotClient;
 use App\Telegram\CommandRegistry;
 use App\Telegram\Keyboard;
+use App\Telegram\MessageFormatter;
 
 $passed = 0;
 $failed = 0;
@@ -163,6 +166,33 @@ foreach ($langs as $lang) {
     }
     $check("CommandRegistry descriptions valid ({$lang})", $allNonEmpty);
 }
+
+// 7c. V3 Checks: PrivateAssistant polarity, obfuscated profanity, Arabic word durations, AutoReply language detection
+$assistantRef = new \ReflectionClass(PrivateAssistant::class);
+$assistant = $assistantRef->newInstanceWithoutConstructor();
+$paDis = $assistant->fallbackIntentParser('disable image protection', 'en');
+$check('PrivateAssistant disable image protection -> 0', $paDis !== null && $paDis['field'] === 'media_block_photo' && $paDis['value'] === 0);
+$paAllow = $assistant->fallbackIntentParser('allow photos', 'en');
+$check('PrivateAssistant allow photos -> 0', $paAllow !== null && $paAllow['field'] === 'media_block_photo' && $paAllow['value'] === 0);
+$paBlock = $assistant->fallbackIntentParser('block photos', 'en');
+$check('PrivateAssistant block photos -> 1', $paBlock !== null && $paBlock['field'] === 'media_block_photo' && $paBlock['value'] === 1);
+$paArDis = $assistant->fallbackIntentParser('عطل منع الصور', 'ar');
+$check('PrivateAssistant Arabic disable photo block -> 0', $paArDis !== null && $paArDis['field'] === 'media_block_photo' && $paArDis['value'] === 0);
+
+$check('InputSanitizer strips symbol obfuscation k*smk', InputSanitizer::normalizeForMatching('k*smk') === 'ksmk');
+$check('InputSanitizer strips Arabic symbol obfuscation', InputSanitizer::normalizeForMatching('ك*سمك') === 'كسمك');
+$check('InputSanitizer strips Arabic tatweel obfuscation', InputSanitizer::normalizeForMatching('كسمـك') === 'كسمك');
+$check('InputSanitizer collapses spaced letters', InputSanitizer::normalizeAggressive('f u c k') === 'fuck');
+$check('InputSanitizer folds Cyrillic homoglyph', str_contains(InputSanitizer::normalizeForMatching('аbc'), 'abc'));
+
+$check('DurationParser Arabic reply mute 3 hours', DurationParser::parseToSeconds('مكتومه وافتح الكتم بعد 3 ساعات') === 10800);
+$check('DurationParser Arabic quarter hour', DurationParser::parseToSeconds('ربع ساعة') === 900);
+$check('AutoReplyService detects Arabic', AutoReplyService::detectLanguage('السلام عليكم') === 'ar');
+$check('AutoReplyService detects Chinese', AutoReplyService::detectLanguage('你好') === 'zh');
+$check('AutoReplyService detects Russian', AutoReplyService::detectLanguage('привет') === 'ru');
+$check('AutoReplyService detects Spanish', AutoReplyService::detectLanguage('hola amigo') === 'es');
+$check('AutoReplyService detects English', AutoReplyService::detectLanguage('hello there') === 'en');
+$check('MessageFormatter varied confirmation non-empty', trim(MessageFormatter::variedModConfirmation('mute', 10800, 'ar')) !== '');
 
 // 8. Optional DB connectivity check when .env exists
 if (is_file($basePath . '/.env')) {

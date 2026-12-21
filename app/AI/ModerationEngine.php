@@ -9,6 +9,7 @@ use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\ModerationRepository;
 use App\Database\Repositories\SettingsRepository;
 use App\Languages\Translator;
+use App\Moderation\DurationParser;
 use App\Moderation\ModerationService;
 use App\Security\Authorization;
 use App\Security\InputSanitizer;
@@ -77,54 +78,79 @@ final class ModerationEngine
             return false;
         }
 
-        // Lightweight multilingual intent pre-filter so normal admin chat replies don't trigger AI calls
-        if (!$this->looksLikeModerationInstruction($text)) {
-            return false;
-        }
-
-        $assignment = $this->aiRepo->getGroupAssignment($chatId);
-        if ($assignment === null) {
-            return false;
-        }
-
-        $groupLang = $this->translator->normalizeLang((string) ($aiSettings['response_language'] ?? $this->groupRepo->getLanguage($chatId)));
-        $sysPrompt = $this->context->buildAdminCommandSystemPrompt($aiSettings, $groupLang);
-        $userPrompt = "Administrator instruction:\n" . InputSanitizer::fenceUntrusted($text, 400);
-
-        $res = $this->aiManager->completeForOwner(
-            (int) $assignment['authorized_key_owner_id'],
-            $sysPrompt,
-            $userPrompt,
-            (string) $assignment['provider_slug'],
-            $assignment['api_key_id'] !== null ? (int) $assignment['api_key_id'] : null,
-            $assignment['model_id'] !== null ? (string) $assignment['model_id'] : null
-        );
-
         $targetUser = $reply['from'] ?? [];
         $targetUserId = (int) ($targetUser['id'] ?? 0);
         $targetName = trim((string) ($targetUser['first_name'] ?? ''));
         $targetMsgId = (int) ($reply['message_id'] ?? 0);
         $adminMsgId = (int) ($message['message_id'] ?? 0);
 
-        if (!$res['ok']) {
-            $this->aiRepo->logModerationDecision(
-                $chatId, 'admin_reply', $res['provider'], $res['model'], $actorId, $targetUserId,
-                $targetMsgId, null, null, null, null, 'error', $res['error'], $res['latency_ms']
+        $groupLang = $this->translator->normalizeLang((string) ($aiSettings['response_language'] ?? $this->groupRepo->getLanguage($chatId)));
+        $assignment = $this->aiRepo->getGroupAssignment($chatId);
+
+        $parsed = null;
+        $providerSlug = 'fallback';
+        $modelId = null;
+        $latencyMs = 0;
+
+        if ($assignment !== null) {
+            $sysPrompt = $this->context->buildAdminCommandSystemPrompt($aiSettings, $groupLang);
+            $userPrompt = "Administrator instruction:\n" . InputSanitizer::fenceUntrusted($text, 400);
+
+            $res = $this->aiManager->completeForOwner(
+                (int) $assignment['authorized_key_owner_id'],
+                $sysPrompt,
+                $userPrompt,
+                (string) $assignment['provider_slug'],
+                $assignment['api_key_id'] !== null ? (int) $assignment['api_key_id'] : null,
+                $assignment['model_id'] !== null ? (string) $assignment['model_id'] : null
             );
+
+            $providerSlug = $res['provider'];
+            $modelId = $res['model'];
+            $latencyMs = $res['latency_ms'];
+
+            if ($res['ok']) {
+                $parsed = $this->parser->parseAdminCommand($res['content'], $text, $groupLang);
+            } else {
+                $this->aiRepo->logModerationDecision(
+                    $chatId, 'admin_reply', $res['provider'], $res['model'], $actorId, $targetUserId,
+                    $targetMsgId, null, null, null, null, 'error', $res['error'], $res['latency_ms']
+                );
+            }
+        }
+
+        // Deterministic fallback if AI wasn't assigned, failed, or missed a clear moderation phrase
+        if ($parsed === null || ($parsed['action'] === 'none' && empty($parsed['needs_clarification']))) {
+            $fallback = $this->fallbackAdminCommandParser($text, $groupLang);
+            if ($fallback !== null) {
+                $parsed = $fallback;
+            }
+        }
+
+        if ($parsed === null) {
             return false;
         }
 
-        $parsed = $this->parser->parseAdminCommand($res['content'], $text, $groupLang);
-        if ($parsed['action'] === 'none') {
+        // Ask for clarification when intent exists but target/duration is ambiguous
+        if (!empty($parsed['needs_clarification']) && !empty($parsed['clarification_question'])) {
+            $this->bot->sendMessage(
+                $chatId,
+                MessageFormatter::applyDirection('🤔 ' . InputSanitizer::escapeHtml((string) $parsed['clarification_question']), $parsed['language']),
+                ['reply_to_message_id' => $adminMsgId]
+            );
+            return true;
+        }
+
+        if ($parsed['action'] === 'none' || $parsed['confidence'] < 0.6) {
             return false;
         }
 
-        // Mandatory deterministic 8-point validation
+        // Mandatory deterministic validation
         $check = $this->validator->validateAdminRequestedAction($chatId, $actorId, $targetUserId, $parsed['action'], $aiSettings);
         if (!$check['allowed']) {
             $this->aiRepo->logModerationDecision(
-                $chatId, 'admin_reply', $res['provider'], $res['model'], $actorId, $targetUserId,
-                $targetMsgId, $parsed['action'], null, $parsed['confidence'], null, 'rejected_auth', $check['reason'], $res['latency_ms']
+                $chatId, 'admin_reply', $providerSlug, $modelId, $actorId, $targetUserId,
+                $targetMsgId, $parsed['action'], null, $parsed['confidence'], null, 'rejected_auth', $check['reason'], $latencyMs
             );
             return true;
         }
@@ -138,16 +164,15 @@ final class ModerationEngine
         }
 
         $this->aiRepo->logModerationDecision(
-            $chatId, 'admin_reply', $res['provider'], $res['model'], $actorId, $targetUserId,
+            $chatId, 'admin_reply', $providerSlug, $modelId, $actorId, $targetUserId,
             $targetMsgId, $parsed['action'], $executed ? $parsed['action'] : null,
-            $parsed['confidence'], null, $executed ? 'executed' : 'rejected_policy', $parsed['reason'], $res['latency_ms']
+            $parsed['confidence'], null, $executed ? 'executed' : 'rejected_policy', $parsed['reason'], $latencyMs
         );
 
         $confirmLang = $parsed['language'];
         if ($executed) {
-            $confirm = $parsed['confirmation'] !== ''
-                ? InputSanitizer::escapeHtml($parsed['confirmation'])
-                : $this->translator->get('mod.action_done_short', $confirmLang);
+            // Always use varied, natural, emoji-rich confirmation preserving exact action & duration
+            $confirm = MessageFormatter::variedModConfirmation($parsed['action'], $parsed['duration_seconds'], $confirmLang);
             $sent = $this->bot->sendMessage($chatId, MessageFormatter::applyDirection($confirm, $confirmLang));
             $autoDel = (int) ($groupSettings['auto_delete_bot_notices_sec'] ?? 0);
             if ($autoDel > 0 && isset($sent['result']['message_id'])) {
@@ -331,11 +356,58 @@ final class ModerationEngine
         $this->bot->sendMessage($destChatId, MessageFormatter::applyDirection($text, $lang), ['reply_markup' => $kb->toArray()]);
     }
 
-    private function looksLikeModerationInstruction(string $text): bool
+    /**
+     * Deterministic multilingual fallback parser when AI is unassigned, times out,
+     * or misses a clear moderation instruction (e.g. "مكتومه وافتح الكتم بعد 3 ساعات").
+     *
+     * @return array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float, needs_clarification: bool, clarification_question: string}|null
+     */
+    private function fallbackAdminCommandParser(string $text, string $fallbackLang): ?array
     {
-        return (bool) preg_match(
-            '/(mute|unmute|ban|unban|kick|warn|unwarn|delete|remove|stop|silence|restrict|block|ai|اكتم|اسكت|كتم|فك الكتم|احظر|حظر|فك الحظر|اطرد|طرد|حذر|تحذير|احذف|امسح|امنع|شيل|يا ai|silencia|banear|expulsa|advierte|borra|bloquea|禁言|解禁|封禁|踢出|警告|删除|阻止|заглуши|мут|размут|бан|разбан|кик|пред|удали|запрети)/iu',
-            $text
-        );
+        $l = mb_strtolower(trim($text), 'UTF-8');
+        $lang = $fallbackLang;
+        if (preg_match('/[\x{0600}-\x{06FF}]/u', $text)) {
+            $lang = 'ar';
+        } elseif (preg_match('/[\x{0400}-\x{04FF}]/u', $text)) {
+            $lang = 'ru';
+        } elseif (preg_match('/[\x{4E00}-\x{9FFF}]/u', $text)) {
+            $lang = 'zh';
+        } elseif (preg_match('/(silencia|banear|expulsa|advierte|borra|quita)/iu', $l)) {
+            $lang = 'es';
+        } elseif (preg_match('/\b(mute|unmute|ban|unban|kick|remove|warn|unwarn|delete|timeout|silence)\b/i', $l)) {
+            $lang = 'en';
+        }
+
+        $dur = DurationParser::parseToSeconds($text);
+        $deleteTarget = (bool) preg_match('/(delete|remove\s+msg|spam|احذف|امسح|حذف|borra|删除|удали)/iu', $l);
+
+        $action = match (true) {
+            (bool) preg_match('/(unmute|فك\s+الكتم|الغاء\s+الكتم|إلغاء\s+الكتم|ارفع\s+الكتم|desmutear|quitar\s+silencio|解禁|解除禁言|размут|снять\s+мут)/iu', $l)
+                && !preg_match('/(بعد|after|then|ثم|luego|后|через)/iu', $l) => 'unmute',
+            (bool) preg_match('/(unban|فك\s+الحظر|الغاء\s+الحظر|إلغاء\s+الحظر|desbanear|解封|разбан)/iu', $l) => 'unban',
+            (bool) preg_match('/(unwarn|مسح\s+التحذير|احذف\s+التحذير|فك\s+التحذير|quitar\s+advertencia|撤销警告|снять\s+варн)/iu', $l) => 'unwarn',
+            (bool) preg_match('/(mute|timeout|silence|كتم|مكتوم|مكتومه|اكتم|اكتمه|اسكت|اسكته|قيد|تقييد|silencia|mutear|禁言|заглуши|мут|замуть)/iu', $l) => 'mute',
+            (bool) preg_match('/(ban\b|banear|حظر|احظر|احظره|باند|封禁|забань|бан\b)/iu', $l) => 'ban',
+            (bool) preg_match('/(kick|remove\s+(this|him|her|user|member)|get\s+(him|her)\s+out|طرد|اطرد|اطرده|شيل|شيله|ازالة|إزالة|expulsa|踢出|кик|выгони)/iu', $l) => 'kick',
+            (bool) preg_match('/(warn|warning|تحذير|حذر|حذره|انذار|إنذار|انذره|advierte|警告|варн|пред\b|предупреди)/iu', $l) => 'warn',
+            (bool) preg_match('/(delete\s+(this|it|message)|remove\s+(this|it|message)|احذف\s*(هذه|الرسالة|رسالته)?|امسح\s*(هذه|الرسالة|رسالته)?|borra|删除|удали)/iu', $l) => 'delete',
+            default => 'none',
+        };
+
+        if ($action === 'none') {
+            return null;
+        }
+
+        return [
+            'action' => $action,
+            'duration_seconds' => in_array($action, ['mute', 'ban'], true) ? $dur : 0,
+            'delete_target' => $deleteTarget || $action === 'delete',
+            'reason' => 'admin_ai_command',
+            'language' => $lang,
+            'confirmation' => '',
+            'confidence' => 0.85,
+            'needs_clarification' => false,
+            'clarification_question' => '',
+        ];
     }
 }

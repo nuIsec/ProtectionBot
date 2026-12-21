@@ -8,6 +8,7 @@ use App\Admin\AdminPanel;
 use App\Admin\AiPanel;
 use App\Admin\GroupPanel;
 use App\Admin\UserManagement;
+use App\Admin\V3AdminPanel;
 use App\AI\ActionParser;
 use App\AI\AIManager;
 use App\AI\ContextManager;
@@ -19,7 +20,11 @@ use App\AI\Providers\GroqProvider;
 use App\AI\Providers\OpenRouterProvider;
 use App\Database\Connection;
 use App\Database\Repositories\AiRepository;
+use App\Database\Repositories\AutoReplyRepository;
+use App\Database\Repositories\BroadcastRepository;
+use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\GroupRepository;
+use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\ModerationRepository;
 use App\Database\Repositories\SettingsRepository;
 use App\Database\Repositories\StartScreenRepository;
@@ -46,7 +51,10 @@ use App\Security\CallbackGuard;
 use App\Security\Crypto;
 use App\Security\RateLimiter;
 use App\Security\WebhookAuth;
+use App\Services\AutoReplyService;
+use App\Services\BroadcastService;
 use App\Services\ConversationService;
+use App\Services\MandatorySubMiddleware;
 use App\Services\SchedulerService;
 use App\Services\WelcomeService;
 use App\Telegram\BotClient;
@@ -101,6 +109,10 @@ final class App
         $modRepo = new ModerationRepository($this->db);
         $aiRepo = new AiRepository($this->db, $crypto);
         $statsRepo = new StatsRepository($this->db);
+        $msubRepo = new MandatorySubRepository($this->db);
+        $bcRepo = new BroadcastRepository($this->db);
+        $arRepo = new AutoReplyRepository($this->db);
+        $dcRepo = new DevChannelRepository($this->db);
 
         $superAdmins = $this->config->get('bot.super_admin_ids', []);
         $superAdminList = is_array($superAdmins) ? $superAdmins : [];
@@ -158,27 +170,35 @@ final class App
             $aiManager, $contextMgr, $actionParser, $groupRepo, $auth, $callbackGuard, $this->bot, $translator
         );
 
+        // V3 Services
+        $msubMiddleware = new MandatorySubMiddleware($this->bot, $msubRepo, $settingsRepo, $auth, $translator, $botUserId);
+        $bcService = new BroadcastService($this->db, $this->bot, $bcRepo);
+        $autoReplyService = new AutoReplyService($arRepo, $settingsRepo, $this->bot);
+
         // Telegram-only Inline Admin Panels
         $botName = (string) $this->config->get('name', 'Sentinel AI Guard');
-        $adminPanel = new AdminPanel($this->bot, $groupRepo, $userRepo, $settingsRepo, $startScreenRepo, $statsRepo, $auth, $translator, $botName);
+        $adminPanel = new AdminPanel($this->bot, $groupRepo, $userRepo, $settingsRepo, $startScreenRepo, $statsRepo, $auth, $translator, $botName, $dcRepo);
         $groupPanel = new GroupPanel($adminPanel, $groupRepo, $settingsRepo, $statsRepo, $auth, $translator);
         $aiPanel = new AiPanel($adminPanel, $aiManager, $aiRepo, $groupRepo, $translator);
         $userMgmt = new UserManagement($adminPanel, $groupRepo, $modRepo, $userRepo, $translator);
+        $v3Panel = new V3AdminPanel($adminPanel, $this->bot, $msubRepo, $bcRepo, $arRepo, $dcRepo, $settingsRepo, $userRepo, $statsRepo, $auth, $translator, $this->logger);
 
         // Handlers
         $this->privateHandler = new PrivateHandler(
             $this->bot, $userRepo, $groupRepo, $settingsRepo, $startScreenRepo, $aiRepo, $aiManager, $privateAssistant,
-            $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $rateLimiter, $translator
+            $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $rateLimiter, $translator,
+            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo
         );
         $this->groupHandler = new GroupHandler(
-            $this->bot, $groupRepo, $userRepo, $settingsRepo, $protectionMgr, $aiModeration, $this->logger
+            $this->bot, $groupRepo, $userRepo, $settingsRepo, $protectionMgr, $aiModeration, $this->logger, $autoReplyService
         );
         $this->callbackHandler = new CallbackHandler(
             $this->bot, $userRepo, $groupRepo, $settingsRepo, $startScreenRepo, $aiRepo, $aiManager, $moderation, $captcha,
-            $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $callbackGuard, $rateLimiter, $translator, $commandRegistry, $this->logger
+            $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $callbackGuard, $rateLimiter, $translator, $commandRegistry, $this->logger,
+            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo
         );
         $this->membershipHandler = new MembershipHandler(
-            $this->bot, $groupRepo, $userRepo, $settingsRepo, $antiRaid, $captcha, $welcome, $translator
+            $this->db, $this->bot, $groupRepo, $userRepo, $settingsRepo, $antiRaid, $captcha, $welcome, $translator
         );
 
         // Scheduler (run via cron.php)
@@ -186,7 +206,8 @@ final class App
             $this->db, $this->bot, $moderation, $settingsRepo, $groupRepo, $rateLimiter, $callbackGuard,
             $conversation, $this->logger,
             (int) $this->config->get('retention.log_days', 30),
-            (int) $this->config->get('retention.webhook_log_days', 7)
+            (int) $this->config->get('retention.webhook_log_days', 7),
+            $bcService
         );
     }
 

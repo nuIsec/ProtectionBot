@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Admin;
 
+use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\SettingsRepository;
 use App\Database\Repositories\StartScreenRepository;
@@ -31,7 +32,8 @@ final class AdminPanel
         private readonly StatsRepository $statsRepo,
         private readonly Authorization $auth,
         private readonly Translator $translator,
-        private readonly string $botName
+        private readonly string $botName,
+        private readonly ?DevChannelRepository $devChannelRepo = null
     ) {}
 
     public function render(int $chatId, ?int $messageId, string $text, Keyboard $keyboard, string $lang): void
@@ -95,6 +97,13 @@ final class AdminPanel
             ksort($rows);
             foreach ($rows as $rowBtns) {
                 $kb->row($rowBtns);
+            }
+        }
+
+        if ($this->devChannelRepo !== null) {
+            $dcBtn = $this->devChannelRepo->getButtonFor('start', $lang, $this->translator);
+            if ($dcBtn !== null) {
+                $kb->row([Keyboard::url($dcBtn['label'], $dcBtn['url'])]);
             }
         }
 
@@ -217,7 +226,25 @@ final class AdminPanel
         ]);
 
         $kb = Keyboard::make()
-            ->row([Keyboard::btn($this->translator->get('bot.welcome_screen', $lang), 'ss:hub')])
+            ->row([
+                Keyboard::btn($this->translator->get('bot.welcome_screen', $lang), 'ss:hub'),
+                Keyboard::btn($this->translator->get('bot.dev_channel', $lang), 'dc:hub'),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('bot.mandatory_sub', $lang), 'ms:hub'),
+                Keyboard::btn($this->translator->get('bot.broadcasts', $lang), 'bc:hub'),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('bot.global_admins', $lang), 'ad:admins'),
+                Keyboard::btn($this->translator->get('bot.banned_users', $lang), 'ad:bans'),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('bot.global_auto_replies', $lang), 'ar:0:list'),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('bot.activity_logs', $lang), 'ad:logs'),
+                Keyboard::btn($this->translator->get('bot.error_logs', $lang), 'ad:errs'),
+            ])
             ->row([Keyboard::btn(MessageFormatter::toggleIcon($maintenance) . ' ' . $this->translator->get('bot.toggle_maintenance', $lang), 'bs:maint')])
             ->row([Keyboard::btn(MessageFormatter::toggleIcon($globalAi) . ' ' . $this->translator->get('bot.toggle_ai', $lang), 'bs:ai')])
             ->row([Keyboard::btn($this->translator->get('common.refresh', $lang), 'm:bot')])
@@ -437,7 +464,14 @@ final class AdminPanel
 
     public function showHelp(int $chatId, ?int $messageId, string $lang): void
     {
-        $kb = Keyboard::make()->back($this->translator->get('common.back', $lang), 'm:home');
+        $kb = Keyboard::make();
+        if ($this->devChannelRepo !== null) {
+            $dcBtn = $this->devChannelRepo->getButtonFor('help', $lang, $this->translator);
+            if ($dcBtn !== null) {
+                $kb->row([Keyboard::url($dcBtn['label'], $dcBtn['url'])]);
+            }
+        }
+        $kb->back($this->translator->get('common.back', $lang), 'm:home');
         $this->render($chatId, $messageId, $this->translator->get('help.text', $lang), $kb, $lang);
     }
 }

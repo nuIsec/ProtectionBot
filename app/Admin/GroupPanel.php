@@ -105,6 +105,9 @@ final class GroupPanel
                 Keyboard::btn($this->translator->get('groups.btn_stats', $lang), "g:{$groupId}:st"),
             ])
             ->row([
+                Keyboard::btn($this->translator->get('groups.btn_auto_replies', $lang), "ar:{$groupId}:list"),
+            ])
+            ->row([
                 Keyboard::btn($this->translator->get('groups.btn_lockdown', $lang), "g:{$groupId}:lck"),
                 Keyboard::btn($this->translator->get('groups.btn_sync', $lang), "g:{$groupId}:syn"),
             ])
@@ -455,7 +458,10 @@ final class GroupPanel
                 Keyboard::btn(MessageFormatter::toggleIcon((int) ($p['profanity_lang_zh'] ?? 1) === 1) . ' ' . $this->translator->get('prof.lang_zh', $lang), "pt:{$groupId}:prf:profanity_lang_zh"),
                 Keyboard::btn(MessageFormatter::toggleIcon((int) ($p['profanity_normalize_obfuscation'] ?? 1) === 1) . ' ' . $this->translator->get('prof.obfuscation', $lang), "pt:{$groupId}:prf:profanity_normalize_obfuscation"),
             ])
-            ->row([Keyboard::btn($this->translator->get('prof.manage_words', $lang), "wl:{$groupId}:1")])
+            ->row([
+                Keyboard::btn($this->translator->get('prof.manage_words', $lang), "wl:{$groupId}:1"),
+                Keyboard::btn($this->translator->get('prof.manage_exceptions', $lang), "pe:{$groupId}:list"),
+            ])
             ->row([
                 Keyboard::btn($this->translator->get('act.delete', $lang), "ps:{$groupId}:prf:profanity_action:delete"),
                 Keyboard::btn($this->translator->get('act.warn', $lang), "ps:{$groupId}:prf:profanity_action:warn"),

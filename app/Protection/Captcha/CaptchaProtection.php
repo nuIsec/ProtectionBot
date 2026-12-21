@@ -62,7 +62,64 @@ final class CaptchaProtection
         $timeout = max(30, min(600, (int) ($cfg['timeout_seconds'] ?? 120)));
         $maxAttempts = max(1, min(10, (int) ($cfg['max_attempts'] ?? 3)));
 
-        // Restrict user until verified
+        $activeKey = "{$chatId}:{$userId}";
+        $challenge = $this->buildChallenge($type, $cfg, $lang, $chatId, $userId);
+        $answerHash = hash('sha256', mb_strtolower(trim($challenge['answer']), 'UTF-8'));
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + $timeout);
+
+        // Atomic check-and-insert protected by transaction + UNIQUE `active_key` lock
+        $challengeId = 0;
+        try {
+            $this->db->transaction(function () use ($chatId, $userId, $activeKey, $type, $answerHash, $maxAttempts, $expiresAt, &$challengeId): void {
+                // Expire ONLY genuinely stale pending rows first
+                $this->db->execute(
+                    "UPDATE `captcha_challenges`
+                     SET `status` = 'expired', `active_key` = NULL, `resolved_at` = UTC_TIMESTAMP()
+                     WHERE `chat_id` = :cid AND `user_id` = :uid AND `status` = 'pending' AND `expires_at` <= UTC_TIMESTAMP()",
+                    [':cid' => $chatId, ':uid' => $userId]
+                );
+
+                // If an active unexpired CAPTCHA already exists, DO NOT send a duplicate!
+                $existing = $this->db->fetchOne(
+                    "SELECT `id` FROM `captcha_challenges`
+                     WHERE `chat_id` = :cid AND `user_id` = :uid AND `status` = 'pending'
+                     LIMIT 1 FOR UPDATE",
+                    [':cid' => $chatId, ':uid' => $userId]
+                );
+                if ($existing !== null) {
+                    $challengeId = 0;
+                    return;
+                }
+
+                $this->db->execute(
+                    'INSERT INTO `captcha_challenges`
+                        (`chat_id`, `user_id`, `challenge_type`, `expected_answer_hash`, `attempts`, `max_attempts`, `status`, `active_key`, `expires_at`)
+                     VALUES (:cid, :uid, :type, :hash, 0, :max, "pending", :akey, :exp)',
+                    [
+                        ':cid' => $chatId,
+                        ':uid' => $userId,
+                        ':type' => $type,
+                        ':hash' => $answerHash,
+                        ':max' => $maxAttempts,
+                        ':akey' => $activeKey,
+                        ':exp' => $expiresAt,
+                    ]
+                );
+                $challengeId = $this->db->lastInsertId();
+            });
+        } catch (\PDOException $e) {
+            // Concurrent webhook delivery hit unique active_key lock — ignore duplicate cleanly
+            if ($e->getCode() === '23000' || str_contains($e->getMessage(), '1062')) {
+                return false;
+            }
+            throw $e;
+        }
+
+        if ($challengeId <= 0) {
+            return false;
+        }
+
+        // Restrict user only once when creating a brand-new challenge
         if ((int) ($cfg['restrict_unverified'] ?? 1) === 1) {
             $this->bot->restrictChatMember($chatId, $userId, [
                 'can_send_messages' => false,
@@ -80,32 +137,6 @@ final class CaptchaProtection
                 'can_pin_messages' => false,
             ], 0);
         }
-
-        // Cancel previous pending challenges for this user
-        $this->db->execute(
-            "UPDATE `captcha_challenges` SET `status` = 'expired', `resolved_at` = UTC_TIMESTAMP()
-             WHERE `chat_id` = :cid AND `user_id` = :uid AND `status` = 'pending'",
-            [':cid' => $chatId, ':uid' => $userId]
-        );
-
-        $challenge = $this->buildChallenge($type, $cfg, $lang, $chatId, $userId);
-        $answerHash = hash('sha256', mb_strtolower(trim($challenge['answer']), 'UTF-8'));
-        $expiresAt = gmdate('Y-m-d H:i:s', time() + $timeout);
-
-        $this->db->execute(
-            'INSERT INTO `captcha_challenges`
-                (`chat_id`, `user_id`, `challenge_type`, `expected_answer_hash`, `attempts`, `max_attempts`, `status`, `expires_at`)
-             VALUES (:cid, :uid, :type, :hash, 0, :max, "pending", :exp)',
-            [
-                ':cid' => $chatId,
-                ':uid' => $userId,
-                ':type' => $type,
-                ':hash' => $answerHash,
-                ':max' => $maxAttempts,
-                ':exp' => $expiresAt,
-            ]
-        );
-        $challengeId = $this->db->lastInsertId();
 
         $userName = trim((string) ($member['first_name'] ?? '') . ' ' . (string) ($member['last_name'] ?? ''));
         $mention = MessageFormatter::userMention($userId, $userName);
@@ -211,11 +242,28 @@ final class CaptchaProtection
         $normalized = strtr($normalized, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
         $hash = hash('sha256', $normalized);
 
+        // Reject expired challenges cleanly
+        if (!empty($challengeRow['expires_at'])) {
+            $expTs = strtotime((string) $challengeRow['expires_at'] . ' UTC');
+            if ($expTs !== false && $expTs <= time()) {
+                $this->db->execute(
+                    "UPDATE `captcha_challenges` SET `status` = 'expired', `active_key` = NULL, `resolved_at` = UTC_TIMESTAMP()
+                     WHERE `id` = :id AND `status` = 'pending'",
+                    [':id' => $challengeId]
+                );
+                return ['passed' => false, 'message' => $this->translator->get('common.expired', $lang)];
+            }
+        }
+
         if (hash_equals((string) $challengeRow['expected_answer_hash'], $hash)) {
-            $this->db->execute(
-                "UPDATE `captcha_challenges` SET `status` = 'passed', `attempts` = :att, `resolved_at` = UTC_TIMESTAMP() WHERE `id` = :id",
+            $updated = $this->db->execute(
+                "UPDATE `captcha_challenges` SET `status` = 'passed', `active_key` = NULL, `attempts` = :att, `resolved_at` = UTC_TIMESTAMP()
+                 WHERE `id` = :id AND `status` = 'pending'",
                 [':att' => $attempts, ':id' => $challengeId]
             );
+            if ($updated === 0) {
+                return ['passed' => false, 'message' => $this->translator->get('common.expired', $lang)];
+            }
             $this->modRepo->cancelPendingTasks('captcha_expire', $chatId, $userId);
 
             // Restore permissions
@@ -229,10 +277,14 @@ final class CaptchaProtection
         }
 
         if ($attempts >= $maxAttempts) {
-            $this->db->execute(
-                "UPDATE `captcha_challenges` SET `status` = 'failed', `attempts` = :att, `resolved_at` = UTC_TIMESTAMP() WHERE `id` = :id",
+            $updated = $this->db->execute(
+                "UPDATE `captcha_challenges` SET `status` = 'failed', `active_key` = NULL, `attempts` = :att, `resolved_at` = UTC_TIMESTAMP()
+                 WHERE `id` = :id AND `status` = 'pending'",
                 [':att' => $attempts, ':id' => $challengeId]
             );
+            if ($updated === 0) {
+                return ['passed' => false, 'message' => $this->translator->get('common.expired', $lang)];
+            }
             $this->modRepo->cancelPendingTasks('captcha_expire', $chatId, $userId);
             if (!empty($challengeRow['message_id'])) {
                 $this->bot->deleteMessage($chatId, (int) $challengeRow['message_id']);
@@ -251,7 +303,10 @@ final class CaptchaProtection
             return ['passed' => false, 'message' => $this->translator->get('cap.failed_action', $lang)];
         }
 
-        $this->db->execute('UPDATE `captcha_challenges` SET `attempts` = :att WHERE `id` = :id', [':att' => $attempts, ':id' => $challengeId]);
+        $this->db->execute(
+            "UPDATE `captcha_challenges` SET `attempts` = :att WHERE `id` = :id AND `status` = 'pending'",
+            [':att' => $attempts, ':id' => $challengeId]
+        );
         $left = max(0, $maxAttempts - $attempts);
         return ['passed' => false, 'message' => $this->translator->get('cap.wrong_attempt', $lang, ['left' => $left])];
     }

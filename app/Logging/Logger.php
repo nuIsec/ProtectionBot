@@ -159,4 +159,39 @@ final class Logger
         }
         return $clean;
     }
+
+    /**
+     * Reads recent secret-scrubbed ERROR/WARNING/CRITICAL lines from the latest log file.
+     *
+     * @return list<array{ts: string, level: string, msg: string}>
+     */
+    public function readRecentErrors(int $limit = 10): array
+    {
+        $files = glob(rtrim($this->logDir, '/\\') . '/bot-*.log');
+        if (!is_array($files) || $files === []) {
+            return [];
+        }
+        rsort($files);
+        $lines = @file($files[0], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (!is_array($lines) || $lines === []) {
+            return [];
+        }
+        $out = [];
+        for ($i = count($lines) - 1; $i >= 0 && count($out) < $limit; $i--) {
+            $entry = json_decode($lines[$i], true);
+            if (!is_array($entry)) {
+                continue;
+            }
+            $lvl = strtoupper((string) ($entry['level'] ?? 'INFO'));
+            if (!in_array($lvl, ['ERROR', 'CRITICAL', 'WARNING'], true)) {
+                continue;
+            }
+            $out[] = [
+                'ts' => substr((string) ($entry['ts'] ?? ''), 0, 19),
+                'level' => $lvl,
+                'msg' => mb_substr(InputSanitizer::redactSecrets((string) ($entry['msg'] ?? '')), 0, 140, 'UTF-8'),
+            ];
+        }
+        return $out;
+    }
 }

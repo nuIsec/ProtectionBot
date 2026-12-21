@@ -10,6 +10,7 @@ use App\Database\Repositories\SettingsRepository;
 use App\Database\Repositories\UserRepository;
 use App\Logging\Logger;
 use App\Protection\ProtectionManager;
+use App\Services\AutoReplyService;
 use App\Telegram\BotClient;
 
 /**
@@ -35,7 +36,8 @@ final class GroupHandler
         private readonly SettingsRepository $settingsRepo,
         private readonly ProtectionManager $protections,
         private readonly ModerationEngine $aiModeration,
-        private readonly Logger $logger
+        private readonly Logger $logger,
+        private readonly ?AutoReplyService $autoReply = null
     ) {}
 
     /**
@@ -91,6 +93,9 @@ final class GroupHandler
         if ($globalAi) {
             $this->aiModeration->evaluateAutonomous($chatId, $message);
         }
+
+        // 4. Multilingual automatic replies (with bot/loop guard)
+        $this->autoReply?->tryReply($chatId, $message, $lang);
     }
 
     /** @param array<string, mixed> $message */
