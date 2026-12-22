@@ -46,7 +46,7 @@ final class SettingsRepository
 
     public const GROUP_COLUMNS = [
         'delete_group_commands', 'max_warnings', 'warn_action', 'warn_mute_minutes', 'warn_ban_minutes',
-        'warn_expiry_hours', 'delete_warn_notice_after', 'delete_admin_ai_command', 'notify_owner_missing_perms',
+        'warn_expiry_hours', 'delete_warn_notice_after', 'delete_admin_ai_command', 'delete_target_on_ai_command', 'notify_owner_missing_perms',
         'new_member_restrict_minutes', 'new_member_block_media', 'new_member_block_links', 'auto_delete_bot_notices_sec',
     ];
 
@@ -136,7 +136,7 @@ final class SettingsRepository
 
     public function updateWelcome(int $chatId, array $fields): void
     {
-        $allowed = ['is_enabled', 'message_template', 'templates_json', 'buttons_json', 'media_type', 'media_file_id', 'delete_previous', 'last_welcome_message_id', 'auto_delete_seconds', 'integrate_captcha'];
+        $allowed = ['is_enabled', 'message_template', 'templates_json', 'variations_json', 'buttons_json', 'media_type', 'media_file_id', 'delete_previous', 'last_welcome_message_id', 'auto_delete_seconds', 'integrate_captcha'];
         $sets = [];
         $params = [':cid' => $chatId];
         foreach ($fields as $col => $val) {
@@ -159,7 +159,7 @@ final class SettingsRepository
 
     public function updateGoodbye(int $chatId, array $fields): void
     {
-        $allowed = ['is_enabled', 'message_template', 'templates_json', 'buttons_json', 'media_type', 'media_file_id', 'auto_delete_seconds'];
+        $allowed = ['is_enabled', 'message_template', 'templates_json', 'variations_json', 'buttons_json', 'media_type', 'media_file_id', 'auto_delete_seconds'];
         $sets = [];
         $params = [':cid' => $chatId];
         foreach ($fields as $col => $val) {

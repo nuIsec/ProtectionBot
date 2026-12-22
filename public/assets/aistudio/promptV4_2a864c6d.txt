@@ -1,0 +1,787 @@
+Advanced Bug Fixes, Intelligent Group Moderation, GitHub Research, User Interaction, and UI Improvements
+
+You must implement the following improvements in the existing Telegram bot project. These are mandatory requirements, not optional suggestions.
+
+Do not simply modify the interface or add buttons. Inspect the existing source code, identify the actual causes of the problems, and implement complete working solutions.
+
+---
+
+1. Fix Mandatory Subscription: Channel and Group Identification
+
+There is a critical problem in the Mandatory Subscription feature.
+
+When I try to add a channel or group as a mandatory subscription requirement, the current workflow does not properly recognize the submitted channel or group information.
+
+For example:
+
+1. I open Mandatory Subscription.
+2. I add the bot as an administrator to a Telegram channel or group.
+3. I choose Add Channel or Add Group.
+4. The bot asks me to send the channel or group username or link.
+5. I send the username or invite link.
+6. Sometimes the bot does not respond or fails to identify the destination.
+
+This entire workflow must be redesigned and fixed.
+
+1.1 Support Multiple Identification Methods
+
+The bot must accept all practical Telegram identification methods:
+
+- Public channel username: "@channelname"
+- Public group username: "@groupname"
+- Public channel link: "https://t.me/channelname"
+- Public group link: "https://t.me/groupname"
+- Private invitation link: "https://t.me/+INVITATION_CODE"
+- Forwarded messages from the target channel or group.
+- A message sent from the target group, when the bot can identify its chat ID.
+- A numeric Telegram chat ID, if available.
+
+The bot must recognize the type of input and process it appropriately.
+
+1.2 Preferred User-Friendly Workflow
+
+When the administrator selects Add Channel or Add Group, display a clear message:
+
+"Please send one of the following:
+
+- The channel or group username.
+- The channel or group link.
+- A forwarded message from that channel or group.
+- A message sent inside the target group."
+
+Support the selected methods without forcing the administrator to use only one specific format.
+
+1.3 Verify Bot Administrator Permissions Automatically
+
+This is extremely important.
+
+When the administrator submits a channel or group username, link, or forwarded message:
+
+1. Resolve the submitted destination into a Telegram chat ID whenever possible.
+2. Call Telegram Bot API "getChat" when appropriate.
+3. Call "getChatMember" using the bot's own Telegram user ID.
+4. Verify that the bot is actually an administrator in the destination.
+5. Check the permissions required for the intended subscription-verification workflow.
+6. If the bot is not an administrator, explain exactly what needs to be fixed.
+7. If the bot is an administrator and the destination is valid, save the destination and activate it immediately.
+
+Never report success before the actual verification succeeds.
+
+Important private channel and group handling
+
+Private invitation links do not always reveal a chat ID and do not automatically grant the bot access to the destination.
+
+Do not pretend that a private invite link is sufficient to identify or verify a private chat.
+
+If the destination cannot be resolved from the submitted link, ask the administrator to forward a message from that channel or group, or send a message from the group so the bot can obtain its actual chat ID.
+
+Never silently ignore an administrator's message.
+
+Every input must produce a useful response, including unsupported links, invalid usernames, inaccessible chats, missing permissions, and Telegram API errors.
+
+1.4 Activation Workflow
+
+Only activate a mandatory subscription source after all required checks succeed.
+
+The final confirmation must include:
+
+- Destination name.
+- Destination username, if available.
+- Destination chat ID.
+- Destination type.
+- Bot administrator verification result.
+- Subscription status.
+
+Store the verified destination in the database.
+
+Do not create duplicate subscription records for the same destination.
+
+---
+
+2. Advanced AI Moderation: Analyze Every User Message
+
+I want the AI moderation system to inspect every message sent by ordinary users in monitored groups.
+
+The system must not only detect a small list of predefined offensive words.
+
+It must understand the actual content, including:
+
+- Arabic profanity.
+- English profanity.
+- Offensive expressions in other supported languages.
+- Obfuscated words.
+- Insults and harassment.
+- Threats.
+- Spam.
+- Repeated unwanted messages.
+- Context-dependent abusive expressions.
+
+2.1 Inspect Every Incoming Message
+
+Every eligible user message must pass through the moderation pipeline.
+
+The processing pipeline should include:
+
+1. Message normalization.
+2. Language identification.
+3. Obfuscated-word detection.
+4. Configured dictionary and pattern matching.
+5. Context and meaning analysis.
+6. Group-specific moderation policy evaluation.
+7. Appropriate moderation action, if necessary.
+
+The system must not skip messages merely because they contain unusual characters, spaces, emojis, or mixed languages.
+
+2.2 Detect Obfuscated Offensive Words
+
+Recognize common bypass techniques, including:
+
+- "ك*سمك"
+- "ك س م ك"
+- "كسمـك"
+- "كــسمك"
+- Repeated characters.
+- Arabic diacritics.
+- Unicode lookalike characters.
+- Numbers replacing letters.
+- English and Arabic mixed writing.
+- Inserted punctuation and decorative symbols.
+
+Build a normalization engine that can identify these variations.
+
+Do not depend entirely on AI prompts for simple pattern detection. Use a combination of deterministic text normalization, configurable dictionaries, and AI-based contextual analysis.
+
+2.3 AI Context Understanding
+
+The AI must distinguish between an actual insult and a harmless discussion that happens to contain a similar expression.
+
+For example:
+
+- An offensive expression directed at another member should be considered for moderation.
+- A harmless educational discussion should not automatically receive the same punishment.
+- Quoted content must be evaluated in context.
+- Administrators and authorized moderators must follow their configured exemption rules.
+
+Do not blindly mute users because a keyword appears.
+
+2.4 Performance and Reliability
+
+Although every eligible message must pass through moderation, do not make the bot unnecessarily slow.
+
+Use:
+
+- Fast local filtering for obvious violations.
+- AI analysis when contextual understanding is required.
+- Proper queues and bounded processing.
+- Duplicate-update protection.
+- Per-group configuration.
+- Rate limits and caching where safe.
+- Clear error handling when AI providers are unavailable.
+
+Never silently treat an AI API failure as a successful moderation decision.
+
+---
+
+3. Fix AI Moderator Reply-Based Commands and Message Deletion
+
+There is another critical problem with the AI moderator.
+
+When an authorized group moderator replies to a user's message with an instruction such as:
+
+"اكتمه"
+
+The bot sometimes deletes the moderator's command message but leaves the original user's offensive message.
+
+This is incorrect.
+
+I want the bot to understand the instruction, identify the target message, execute the moderation action, and clean up the correct messages.
+
+3.1 Correct Reply-Based Workflow
+
+Example:
+
+A user sends an offensive message.
+
+An authorized moderator replies to that exact message:
+
+"اكتمه"
+
+The expected workflow:
+
+1. Identify the moderator's command message.
+2. Verify that the moderator is authorized to control the AI.
+3. Identify the original replied-to message.
+4. Identify the original sender.
+5. Understand the requested moderation action.
+6. Execute the actual Telegram moderation operation.
+7. Delete the original user's message according to the configured workflow.
+8. Delete the moderator's command message according to the configured workflow.
+9. Send a confirmation message.
+
+Both message IDs must be tracked independently.
+
+Never confuse the moderator's message ID with the original user's message ID.
+
+3.2 Support Natural-Language Commands
+
+Support expressions such as:
+
+- "اكتمه"
+- "اكتمه ساعة"
+- "اكتمه 3 ساعات"
+- "اطرده"
+- "طلعه برا الجروب"
+- "احظره"
+- "فك الكتم"
+- "امسح رسالته"
+- "حذفه"
+- "Warn him"
+- "Mute this user for three hours"
+- "Ban this member"
+- "Unmute him"
+
+Support equivalent instructions in all configured languages.
+
+The AI must understand variations in wording instead of requiring exact predefined commands.
+
+3.3 Natural Confirmation Messages
+
+Do not use one fixed confirmation message for every moderation operation.
+
+The AI should generate varied, natural confirmations that communicate the actual result.
+
+Examples:
+
+- "🔇 تم تقييد العضو بنجاح، وهيقدر يرجع للكلام بعد 3 ساعات."
+- "✅ تم تنفيذ الكتم، والعضو هيرجع يقدر يشارك بعد انتهاء المدة."
+- "🚫 تم إبعاد العضو عن المجموعة بنجاح."
+- "🔓 تم فك الكتم، يقدر يشارك معانا من جديد."
+
+These are examples, not mandatory fixed templates.
+
+Generate different natural expressions while preserving accuracy.
+
+Important rules
+
+- Do not claim that a mute or ban succeeded unless Telegram confirms it.
+- Include the correct duration when applicable.
+- Use the selected moderator language.
+- Use appropriate emojis without excessive repetition.
+- Do not generate misleading confirmations.
+- Keep message deletion configurable.
+- Never delete unrelated messages.
+
+---
+
+4. AI Social Interaction With Group Members
+
+I want the bot to be more interactive and natural, not just a security tool.
+
+It should be able to interact with group members when enabled by the group administrator.
+
+4.1 Natural Conversations
+
+Examples:
+
+User:
+"أهلاً"
+
+Bot:
+"يا أهلاً وسهلاً ❤️ إزيك؟ عامل إيه النهارده؟"
+
+User:
+"Hello"
+
+Bot:
+"Hey! Welcome! How's your day going? 😊"
+
+User:
+"你好"
+
+Bot:
+"你好！欢迎你来到这里！😊"
+
+The bot must understand the language of the incoming message and respond naturally in that language.
+
+4.2 Use the User's Name
+
+When appropriate, personalize the response using the Telegram user's first name.
+
+For example:
+
+"يا أهلاً يا أحمد ❤️ نورت الجروب!"
+
+Use Telegram profile information safely.
+
+Do not invent names or expose private user information.
+
+4.3 Configurable Interaction Modes
+
+Add group settings for:
+
+- Enable / Disable AI Conversations.
+- Automatic Greetings.
+- Reply to Greetings.
+- Reply to Questions.
+- Conversation Frequency.
+- Cooldown Between Replies.
+- Allowed Languages.
+- Maximum AI Responses.
+- Allowed Users or Exempted Users.
+- Quiet Mode.
+- AI Personality and Tone.
+
+Administrators must be able to control how frequently the bot interacts.
+
+The AI must not reply to every message unnecessarily or flood the group.
+
+4.4 Avoid Loops and Abuse
+
+- Do not respond to messages sent by the bot itself.
+- Avoid bot-to-bot conversation loops.
+- Do not repeatedly respond to the same message.
+- Use per-user and per-group cooldowns.
+- Ignore irrelevant messages when appropriate.
+- Never let conversational AI override moderation permissions.
+
+---
+
+5. Automatic Welcome and Goodbye System
+
+Build a complete welcome and goodbye system for group members.
+
+Research existing GitHub projects that implement Telegram welcome messages, member join handling, goodbye messages, and configurable group greetings.
+
+Extract their useful operating concepts and implement them in the existing PHP architecture.
+
+5.1 Welcome Messages
+
+When a new member joins a group, the bot should be able to send a personalized welcome message.
+
+Examples:
+
+Arabic:
+
+"🎉 أهلاً وسهلاً بيك يا {first_name} ❤️
+
+نورت الجروب، نتمنى تقضي وقت جميل معانا!"
+
+English:
+
+"🎉 Welcome, {first_name}! ❤️
+
+We're happy to have you with us. Enjoy your stay!"
+
+Chinese:
+
+"🎉 欢迎你，{first_name}！❤️
+
+很高兴你加入我们的群组！"
+
+Support the same functionality in every configured language.
+
+5.2 Goodbye Messages
+
+When a member leaves or is removed from a group, send a configurable goodbye message.
+
+Examples:
+
+Arabic:
+
+"👋 مع السلامة يا {first_name}، نتمنى نشوفك تاني!"
+
+English:
+
+"👋 Goodbye, {first_name}! Hope to see you again!"
+
+5.3 Welcome and Goodbye Customization
+
+Add settings for:
+
+- Enable / Disable Welcome.
+- Enable / Disable Goodbye.
+- Custom welcome text.
+- Custom goodbye text.
+- Multiple welcome message variations.
+- Multiple goodbye message variations.
+- Language-specific messages.
+- Welcome images.
+- Welcome stickers, where supported.
+- Inline buttons.
+- User name placeholders.
+- Group name placeholders.
+- Delete welcome message after a configurable period.
+- Preview messages before saving.
+
+Use proper Telegram join and leave service updates.
+
+Prevent duplicate welcome messages when Telegram sends duplicate or retried updates.
+
+---
+
+6. GitHub Research: Analyze 30–40 Projects
+
+This requirement is mandatory.
+
+Before implementing the improvements, research at least 30–40 relevant public GitHub repositories.
+
+Do not search only for PHP projects.
+
+The objective is to understand how successful projects implement their features, not to copy their programming language or entire codebase.
+
+6.1 Research Categories
+
+Search for projects covering:
+
+1. Telegram group protection bots.
+2. Anti-spam systems.
+3. Profanity filtering.
+4. Obfuscated text detection.
+5. AI moderation.
+6. Reply-based moderator commands.
+7. Telegram welcome systems.
+8. Goodbye message systems.
+9. Automatic conversational replies.
+10. Multilingual chatbot systems.
+11. Mandatory subscription.
+12. Telegram channel membership verification.
+13. Group administration.
+14. CAPTCHA systems.
+15. Flood protection.
+16. Raid protection.
+17. User moderation.
+18. Message deletion systems.
+19. Telegram bot admin panels.
+20. Broadcast systems.
+21. Custom group rules.
+22. Keyword filtering.
+23. AI conversational assistants.
+24. User personalization.
+25. Telegram inline keyboard interfaces.
+
+Research enough repositories to reach at least 30–40 relevant projects across these categories.
+
+6.2 Understand How Each Project Works
+
+Do not judge a project by its name, README description, programming language, or screenshots alone.
+
+Inspect the actual source code.
+
+For each selected project, investigate:
+
+- What problem does it solve?
+- What happens when a user sends a message?
+- How does it detect the event?
+- What conditions trigger its behavior?
+- What happens after detection?
+- How does it handle Telegram permissions?
+- How does it store settings?
+- How does it avoid duplicate operations?
+- How does it handle failures?
+- What useful implementation concept can be adapted?
+
+For example:
+
+If a GitHub project implements profanity protection, understand:
+
+1. How it receives group messages.
+2. How it processes the text.
+3. How it identifies prohibited expressions.
+4. How it handles variations and obfuscation.
+5. How it decides whether to delete or punish.
+6. How it avoids false positives.
+
+Then implement the useful concept in the current project.
+
+Do not copy its programming language or framework just because it uses a different technology.
+
+6.3 GitHub Research Rules
+
+- Use public repositories.
+- Inspect source files, not only README files.
+- Check whether repositories are maintained or abandoned.
+- Review dependencies and compatibility.
+- Inspect licenses before reusing code or datasets.
+- Preserve required attribution and copyright notices.
+- Avoid importing unnecessary dependencies.
+- Do not copy insecure or outdated implementations.
+- Do not claim that a feature was derived from a repository unless the relevant implementation was actually inspected.
+
+6.4 Produce a Research Report
+
+Before implementation, produce a concise research report containing:
+
+- Repository name.
+- GitHub URL.
+- Main functionality.
+- Relevant implementation concept.
+- Whether the concept is suitable for this PHP project.
+- License information, when available.
+- What will be adapted.
+
+The report must distinguish between inspected source code and information found only in repository descriptions.
+
+Important: The goal is to extract implementation concepts and operational behavior, not to merge 40 entire repositories into one project.
+
+---
+
+7. Hide the Bot Admin Panel From Ordinary Users
+
+There is a privacy and access-control problem with the current bot interface.
+
+The Bot Settings button must not appear to ordinary users.
+
+Required behavior
+
+When an ordinary user sends "/start":
+
+- Show the normal welcome image.
+- Show the welcome description.
+- Show normal user buttons.
+- Do not show Bot Settings.
+- Do not show Admin Panel.
+- Do not show administrative controls.
+
+When an authorized administrator sends "/start":
+
+- Show the normal welcome screen.
+- Include the Bot Settings button.
+- Include the Admin Panel button, if authorized.
+- Show only the administrative options that the current administrator is allowed to access.
+
+Security requirements
+
+Hiding a button is not sufficient security.
+
+Every administrative command, callback, and action must independently verify the user's authorization on the server.
+
+An ordinary user must not gain access by:
+
+- Sending an administrative command manually.
+- Reusing an old callback.
+- Sending a forged callback payload.
+- Opening an old administrative message.
+- Guessing callback data.
+- Accessing a private menu through an alternative route.
+
+Use server-side permission checks for every administrative operation.
+
+Global super administrators and delegated administrators must have separate permission levels.
+
+---
+
+8. Improve Welcome Screen Image, Text, and Button Layout
+
+The current "/start" welcome screen has an unbalanced layout.
+
+The image and its caption appear too small compared with the buttons below them.
+
+Some button labels are also too long or appear visually incomplete.
+
+I want the welcome screen and all bot menus to have a clean, balanced, professional design.
+
+8.1 Welcome Screen Layout
+
+The welcome screen should have:
+
+1. A properly sized welcome image.
+2. A readable welcome title and description.
+3. Well-organized inline buttons.
+4. Consistent spacing and visual hierarchy.
+
+The image, caption, and button layout should feel visually balanced.
+
+Do not allow oversized buttons to dominate a very small welcome image and short caption.
+
+Use a suitable image aspect ratio and consistent presentation.
+
+8.2 Button Text Must Never Be Accidentally Truncated
+
+Some button labels are long, and their text may appear incomplete.
+
+Improve button layout to avoid this.
+
+Requirements:
+
+- Use clear, concise labels.
+- Avoid unnecessary words.
+- Use appropriate button widths and row arrangements.
+- Place related buttons together.
+- Use separate rows when labels are long.
+- Use consistent naming and emoji placement.
+- Never split a word unnecessarily.
+- Never intentionally hide important text.
+- Keep button labels understandable on narrow mobile screens.
+
+Important Telegram limitation
+
+Telegram Bot API does not provide a direct pixel-width or custom-height setting for inline keyboard buttons.
+
+Therefore, do not invent unsupported button sizing parameters.
+
+Instead, optimize button labels, row arrangements, text length, and keyboard structure to achieve the best possible appearance across Telegram clients.
+
+For long descriptions, use normal Telegram message text instead of putting entire paragraphs inside buttons.
+
+8.3 Professional Menu Design
+
+Review every menu in the bot, not only "/start".
+
+Improve:
+
+- Main menu.
+- Admin panel.
+- Security settings.
+- Mandatory subscription.
+- AI settings.
+- CAPTCHA settings.
+- Welcome settings.
+- Automatic replies.
+- Group management.
+- User management.
+- Broadcast management.
+
+Use a consistent design language throughout the bot.
+
+Related options should be grouped logically.
+
+Use Back buttons consistently.
+
+Avoid overcrowded keyboards.
+
+Make sure the interface works properly on Android, iOS, and Telegram Desktop.
+
+8.4 Preserve the Existing Welcome Screen Features
+
+Do not break the previously requested welcome image management system.
+
+Preserve:
+
+- Upload welcome image.
+- Replace image.
+- Remove image.
+- Restore default image.
+- Multilingual welcome title and description.
+- Configurable welcome buttons.
+- Admin-only image management.
+
+The welcome image must remain restricted to the private "/start" screen as previously specified.
+
+---
+
+9. Database, Processing, and Reliability Requirements
+
+All new functionality must be integrated into the existing PHP and MySQL/MariaDB architecture.
+
+Requirements:
+
+- Use PDO and prepared statements.
+- Use proper database transactions.
+- Create safe, repeatable migrations.
+- Preserve existing production data.
+- Avoid duplicate Telegram update processing.
+- Store group-specific configurations separately.
+- Store AI interaction settings persistently.
+- Store welcome and goodbye templates.
+- Store automatic reply rules.
+- Store subscription destinations and verification status.
+- Track moderation actions and their results.
+- Use proper indexes and unique constraints.
+- Avoid unnecessary database queries.
+- Keep external AI calls out of critical Telegram update processing where asynchronous processing is appropriate.
+- Use bounded queues and retries.
+- Prevent one failed AI request from blocking all group moderation.
+- Never expose API keys or bot tokens in logs.
+
+Every feature must work after restarting the bot.
+
+---
+
+10. Mandatory Acceptance Tests
+
+Do not mark this task as complete until all of these tests pass.
+
+Mandatory Subscription
+
+- [ ] Accept public channel usernames.
+- [ ] Accept public group usernames.
+- [ ] Accept public channel and group links.
+- [ ] Accept supported private invitation links.
+- [ ] Accept forwarded messages from channels and groups.
+- [ ] Accept messages sent inside groups when the bot can identify their chat IDs.
+- [ ] Verify that the bot is an administrator before activation.
+- [ ] Reject invalid or inaccessible destinations with a useful explanation.
+- [ ] Never silently ignore submitted links or usernames.
+- [ ] Activate verified subscription sources immediately.
+- [ ] Prevent duplicate subscription records.
+
+AI Moderation
+
+- [ ] Inspect every eligible incoming user message.
+- [ ] Detect Arabic and English profanity.
+- [ ] Detect obfuscated offensive expressions.
+- [ ] Understand context and reduce false positives.
+- [ ] Respect group-specific protection settings.
+- [ ] Respect administrator exemptions.
+- [ ] Avoid blocking moderation when AI providers are unavailable.
+
+Moderator Commands
+
+- [ ] Understand natural-language reply commands.
+- [ ] Identify the correct original target user.
+- [ ] Execute mute, ban, kick, unmute, and warning actions.
+- [ ] Track the original user message ID separately.
+- [ ] Delete the original user's message when configured.
+- [ ] Delete the moderator's command message when configured.
+- [ ] Never delete unrelated messages.
+- [ ] Generate varied, accurate confirmation messages.
+
+Group Interaction
+
+- [ ] Respond naturally to greetings.
+- [ ] Respond in the appropriate language.
+- [ ] Use the member's real first name when available.
+- [ ] Avoid unnecessary replies and message flooding.
+- [ ] Respect cooldowns.
+- [ ] Prevent bot-to-bot reply loops.
+
+Welcome and Goodbye
+
+- [ ] Send welcome messages when members join.
+- [ ] Send goodbye messages when members leave.
+- [ ] Support all configured languages.
+- [ ] Support user-name placeholders.
+- [ ] Support multiple response variations.
+- [ ] Prevent duplicate welcome and goodbye messages.
+
+Admin Panel Privacy
+
+- [ ] Ordinary users never see the Bot Settings button.
+- [ ] Authorized administrators see the appropriate controls.
+- [ ] Unauthorized users cannot execute administrative callbacks.
+- [ ] Direct administrative commands are protected by server-side authorization.
+- [ ] Delegated administrators cannot exceed their permissions.
+
+UI
+
+- [ ] Welcome image and caption have balanced presentation.
+- [ ] Button rows are logically arranged.
+- [ ] Long labels are handled appropriately.
+- [ ] No important text is intentionally hidden.
+- [ ] All menus are consistent and mobile-friendly.
+
+Final Requirements
+
+1. Inspect the existing project before modifying it.
+2. Identify and fix root causes, not just symptoms.
+3. Research 30–40 relevant GitHub repositories.
+4. Inspect actual source code and understand implementation behavior.
+5. Adapt useful concepts to the existing PHP architecture.
+6. Do not blindly copy entire repositories.
+7. Do not introduce fake buttons or placeholder functionality.
+8. Do not report successful actions unless they actually succeeded.
+9. Preserve all previously requested features.
+10. Run real tests against the database and Telegram Bot API.
+11. Provide a final report listing the bugs fixed, files modified, database migrations added, GitHub projects inspected, and tests performed.
+
+Final objective: Transform the existing bot into a reliable, intelligent, multilingual Telegram group-management system with accurate mandatory subscription verification, advanced moderation, natural AI interaction, personalized welcome and goodbye messages, secure administration, and a polished mobile-friendly interface.

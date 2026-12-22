@@ -107,8 +107,43 @@ final class MembershipHandler
         if ($joined) {
             $this->onMemberJoined($chatId, $member, $update['from'] ?? []);
         } elseif ($left) {
-            $this->welcome->sendGoodbye($chatId, $member);
+            $this->onMemberLeft($chatId, $member);
         }
+    }
+
+    /**
+     * Handles member leave with 60s deduplication across simultaneous `chat_member` + `left_chat_member` deliveries.
+     *
+     * @param array<string, mixed> $member
+     */
+    public function onMemberLeft(int $chatId, array $member): void
+    {
+        $userId = (int) ($member['id'] ?? 0);
+        if ($chatId >= 0 || $userId <= 0) {
+            return;
+        }
+
+        $alreadyHandled = (int) ($this->db->fetchColumn(
+            "SELECT COUNT(*) FROM `flood_tracker`
+             WHERE `chat_id` = :cid AND `user_id` = :uid AND `event_type` = 'leave_dedup'
+               AND `created_at` >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND)",
+            [':cid' => $chatId, ':uid' => $userId]
+        ) ?? 0);
+        if ($alreadyHandled > 0) {
+            return;
+        }
+        $this->db->execute(
+            "INSERT INTO `flood_tracker` (`chat_id`, `user_id`, `event_type`, `fingerprint`) VALUES (:cid, :uid, 'leave_dedup', NULL)",
+            [':cid' => $chatId, ':uid' => $userId]
+        );
+
+        // Refresh cached member count
+        $countRes = $this->bot->getChatMemberCount($chatId);
+        if (($countRes['ok'] ?? false) === true && is_numeric($countRes['result'] ?? null)) {
+            $this->groupRepo->updateMemberCount($chatId, (int) $countRes['result']);
+        }
+
+        $this->welcome->sendGoodbye($chatId, $member);
     }
 
     /**

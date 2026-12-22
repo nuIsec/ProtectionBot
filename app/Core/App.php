@@ -27,6 +27,7 @@ use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\ModerationRepository;
 use App\Database\Repositories\SettingsRepository;
+use App\Database\Repositories\SocialAiRepository;
 use App\Database\Repositories\StartScreenRepository;
 use App\Database\Repositories\StatsRepository;
 use App\Database\Repositories\UserRepository;
@@ -56,6 +57,7 @@ use App\Services\BroadcastService;
 use App\Services\ConversationService;
 use App\Services\MandatorySubMiddleware;
 use App\Services\SchedulerService;
+use App\Services\SocialInteractionService;
 use App\Services\WelcomeService;
 use App\Telegram\BotClient;
 use App\Telegram\CommandRegistry;
@@ -113,6 +115,7 @@ final class App
         $bcRepo = new BroadcastRepository($this->db);
         $arRepo = new AutoReplyRepository($this->db);
         $dcRepo = new DevChannelRepository($this->db);
+        $socialRepo = new SocialAiRepository($this->db);
 
         $superAdmins = $this->config->get('bot.super_admin_ids', []);
         $superAdminList = is_array($superAdmins) ? $superAdmins : [];
@@ -170,10 +173,11 @@ final class App
             $aiManager, $contextMgr, $actionParser, $groupRepo, $auth, $callbackGuard, $this->bot, $translator
         );
 
-        // V3 Services
+        // V3 & V4 Services
         $msubMiddleware = new MandatorySubMiddleware($this->bot, $msubRepo, $settingsRepo, $auth, $translator, $botUserId);
         $bcService = new BroadcastService($this->db, $this->bot, $bcRepo);
         $autoReplyService = new AutoReplyService($arRepo, $settingsRepo, $this->bot);
+        $socialService = new SocialInteractionService($socialRepo, $aiRepo, $settingsRepo, $aiManager, $this->bot, $translator);
 
         // Telegram-only Inline Admin Panels
         $botName = (string) $this->config->get('name', 'Sentinel AI Guard');
@@ -181,21 +185,22 @@ final class App
         $groupPanel = new GroupPanel($adminPanel, $groupRepo, $settingsRepo, $statsRepo, $auth, $translator);
         $aiPanel = new AiPanel($adminPanel, $aiManager, $aiRepo, $groupRepo, $translator);
         $userMgmt = new UserManagement($adminPanel, $groupRepo, $modRepo, $userRepo, $translator);
-        $v3Panel = new V3AdminPanel($adminPanel, $this->bot, $msubRepo, $bcRepo, $arRepo, $dcRepo, $settingsRepo, $userRepo, $statsRepo, $auth, $translator, $this->logger);
+        $v3Panel = new V3AdminPanel($adminPanel, $this->bot, $msubRepo, $bcRepo, $arRepo, $dcRepo, $settingsRepo, $userRepo, $statsRepo, $auth, $translator, $this->logger, $socialRepo);
 
         // Handlers
         $this->privateHandler = new PrivateHandler(
             $this->bot, $userRepo, $groupRepo, $settingsRepo, $startScreenRepo, $aiRepo, $aiManager, $privateAssistant,
             $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $rateLimiter, $translator,
-            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo
+            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo, $socialRepo
         );
         $this->groupHandler = new GroupHandler(
-            $this->bot, $groupRepo, $userRepo, $settingsRepo, $protectionMgr, $aiModeration, $this->logger, $autoReplyService
+            $this->bot, $groupRepo, $userRepo, $settingsRepo, $protectionMgr, $aiModeration, $this->logger,
+            $autoReplyService, $socialService, $msubMiddleware, $msubRepo, $auth, $translator
         );
         $this->callbackHandler = new CallbackHandler(
             $this->bot, $userRepo, $groupRepo, $settingsRepo, $startScreenRepo, $aiRepo, $aiManager, $moderation, $captcha,
             $conversation, $adminPanel, $groupPanel, $aiPanel, $userMgmt, $auth, $callbackGuard, $rateLimiter, $translator, $commandRegistry, $this->logger,
-            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo
+            $v3Panel, $msubMiddleware, $msubRepo, $bcRepo, $bcService, $arRepo, $dcRepo, $socialRepo, $welcome
         );
         $this->membershipHandler = new MembershipHandler(
             $this->db, $this->bot, $groupRepo, $userRepo, $settingsRepo, $antiRaid, $captcha, $welcome, $translator
@@ -247,6 +252,9 @@ final class App
                         }
                     }
                     // Still allow service-message cleanup inside GroupHandler
+                    $this->groupHandler->handle($msg);
+                } elseif (isset($msg['left_chat_member']) && is_array($msg['left_chat_member'])) {
+                    $this->membershipHandler->onMemberLeft((int) ($msg['chat']['id'] ?? 0), $msg['left_chat_member']);
                     $this->groupHandler->handle($msg);
                 } else {
                     $chatType = (string) ($msg['chat']['type'] ?? '');

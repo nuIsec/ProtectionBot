@@ -214,6 +214,18 @@ final class BotClient
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
+    public function sendSticker(int|string $chatId, string $stickerFileId, array $options = []): array
+    {
+        return $this->request('sendSticker', array_merge([
+            'chat_id' => $chatId,
+            'sticker' => $stickerFileId,
+        ], $options));
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
     public function editMessageText(int|string $chatId, int $messageId, string $text, array $options = []): array
     {
         $params = array_merge([

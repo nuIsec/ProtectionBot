@@ -64,6 +64,7 @@ final class AdminPanel
     {
         $isSuper = $this->auth->isSuperAdmin($userId);
         $groupsCount = $this->groupRepo->countAccessibleGroups($userId, $isSuper);
+        $hasGroups = $groupsCount > 0;
         $locale = $this->startScreenRepo->getLocale($lang);
 
         $customTitle = is_string($locale['title'] ?? null) && trim($locale['title']) !== '' ? $locale['title'] : null;
@@ -75,28 +76,51 @@ final class AdminPanel
 
         $desc = $customDesc !== null
             ? InputSanitizer::escapeHtml($customDesc)
-            : $this->translator->get('ss.default_desc', $lang, ['groups' => $groupsCount]);
+            : $this->translator->get(($isSuper || $hasGroups) ? 'ss.default_desc' : 'ss.user_desc', $lang, ['groups' => $groupsCount]);
 
         $text = MessageFormatter::applyDirection("{$title}\n\n{$desc}", $lang);
 
         $kb = Keyboard::make();
         $buttons = $this->startScreenRepo->listButtons(true);
         if ($buttons === []) {
-            $kb = $this->buildDefaultMenuKeyboard($lang);
+            $kb = $this->buildDefaultMenuKeyboard($lang, $isSuper, $hasGroups);
         } else {
-            $rows = [];
+            $visibleBtns = [];
             foreach ($buttons as $btn) {
-                $rIdx = (int) ($btn['row_index'] ?? 0);
-                $label = $this->resolveStartButtonLabel($btn, $lang);
+                $slot = (string) ($btn['slot_key'] ?? '');
                 $type = (string) ($btn['button_type'] ?? 'callback');
                 $target = (string) ($btn['action_value'] ?? 'noop');
-                $rows[$rIdx][] = $type === 'url'
-                    ? Keyboard::url($label, $target)
-                    : Keyboard::btn($label, $target);
+
+                // STRICT ROLE VISIBILITY: hide admin/global controls from unauthorized roles
+                if ($type !== 'url' && !$this->isButtonAllowedForRole($slot, $target, $isSuper, $hasGroups)) {
+                    continue;
+                }
+
+                $label = $this->resolveStartButtonLabel($btn, $lang);
+                $visibleBtns[] = $type === 'url'
+                    ? ['btn' => Keyboard::url($label, $target), 'len' => mb_strlen($label, 'UTF-8')]
+                    : ['btn' => Keyboard::btn($label, $target), 'len' => mb_strlen($label, 'UTF-8')];
             }
-            ksort($rows);
-            foreach ($rows as $rowBtns) {
-                $kb->row($rowBtns);
+
+            // Pack visible buttons neatly for narrow mobile screens (2-col for short labels, 1-col for long labels)
+            $buffer = [];
+            foreach ($visibleBtns as $item) {
+                if ($item['len'] > 22) {
+                    if ($buffer !== []) {
+                        $kb->row($buffer);
+                        $buffer = [];
+                    }
+                    $kb->row([$item['btn']]);
+                    continue;
+                }
+                $buffer[] = $item['btn'];
+                if (count($buffer) === 2) {
+                    $kb->row($buffer);
+                    $buffer = [];
+                }
+            }
+            if ($buffer !== []) {
+                $kb->row($buffer);
             }
         }
 
@@ -129,34 +153,80 @@ final class AdminPanel
     {
         $isSuper = $this->auth->isSuperAdmin($userId);
         $groupsCount = $this->groupRepo->countAccessibleGroups($userId, $isSuper);
+        $hasGroups = $groupsCount > 0;
 
-        $text = $this->translator->get('menu.title', $lang, [
+        $textKey = ($isSuper || $hasGroups) ? 'menu.title' : 'ss.user_desc';
+        $text = $this->translator->get($textKey, $lang, [
             'bot' => $this->botName,
             'groups' => $groupsCount,
         ]);
 
-        $kb = $this->buildDefaultMenuKeyboard($lang);
+        $kb = $this->buildDefaultMenuKeyboard($lang, $isSuper, $hasGroups);
 
         $this->render($chatId, $messageId, $text, $kb, $lang);
     }
 
-    private function buildDefaultMenuKeyboard(string $lang): Keyboard
+    private function isButtonAllowedForRole(string $slot, string $target, bool $isSuper, bool $hasGroups): bool
     {
-        return Keyboard::make()
+        // Global Bot Settings & Global Stats: SUPER ADMIN ONLY
+        if (in_array($slot, ['bot_settings', 'stats'], true) || in_array($target, ['m:bot', 'm:stats'], true)) {
+            return $isSuper;
+        }
+        // Group Management / Protection / Users: SUPER ADMIN or delegated group admin
+        if (in_array($slot, ['groups', 'protection', 'users'], true)
+            || str_starts_with($target, 'm:groups')
+            || str_starts_with($target, 'm:prot')
+            || str_starts_with($target, 'm:users')
+        ) {
+            return $isSuper || $hasGroups;
+        }
+        return true;
+    }
+
+    private function buildDefaultMenuKeyboard(string $lang, bool $isSuper = false, bool $hasGroups = false): Keyboard
+    {
+        $kb = Keyboard::make();
+
+        if ($isSuper) {
+            return $kb
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.groups', $lang), 'm:groups:1'),
+                    Keyboard::btn($this->translator->get('menu.protection', $lang), 'm:prot:1'),
+                ])
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.ai', $lang), 'm:ai'),
+                    Keyboard::btn($this->translator->get('menu.users', $lang), 'm:users:1'),
+                ])
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.stats', $lang), 'm:stats'),
+                    Keyboard::btn($this->translator->get('menu.lang', $lang), 'm:lang'),
+                ])
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.bot_settings', $lang), 'm:bot'),
+                    Keyboard::btn($this->translator->get('menu.help', $lang), 'm:help'),
+                ]);
+        }
+
+        if ($hasGroups) {
+            return $kb
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.groups', $lang), 'm:groups:1'),
+                    Keyboard::btn($this->translator->get('menu.protection', $lang), 'm:prot:1'),
+                ])
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.ai', $lang), 'm:ai'),
+                    Keyboard::btn($this->translator->get('menu.users', $lang), 'm:users:1'),
+                ])
+                ->row([
+                    Keyboard::btn($this->translator->get('menu.lang', $lang), 'm:lang'),
+                    Keyboard::btn($this->translator->get('menu.help', $lang), 'm:help'),
+                ]);
+        }
+
+        // Ordinary user: ZERO admin controls exposed
+        return $kb
             ->row([
-                Keyboard::btn($this->translator->get('menu.groups', $lang), 'm:groups:1'),
-                Keyboard::btn($this->translator->get('menu.protection', $lang), 'm:prot:1'),
-            ])
-            ->row([
-                Keyboard::btn($this->translator->get('menu.ai', $lang), 'm:ai'),
-                Keyboard::btn($this->translator->get('menu.users', $lang), 'm:users:1'),
-            ])
-            ->row([
-                Keyboard::btn($this->translator->get('menu.stats', $lang), 'm:stats'),
                 Keyboard::btn($this->translator->get('menu.lang', $lang), 'm:lang'),
-            ])
-            ->row([
-                Keyboard::btn($this->translator->get('menu.bot_settings', $lang), 'm:bot'),
                 Keyboard::btn($this->translator->get('menu.help', $lang), 'm:help'),
             ]);
     }
@@ -452,6 +522,11 @@ final class AdminPanel
 
     public function showGlobalStats(int $userId, int $chatId, ?int $messageId, string $lang): void
     {
+        if (!$this->auth->isSuperAdmin($userId)) {
+            $kb = Keyboard::make()->back($this->translator->get('common.back', $lang), 'm:home');
+            $this->render($chatId, $messageId, $this->translator->get('bot.super_only', $lang), $kb, $lang);
+            return;
+        }
         $stats = $this->statsRepo->globalStats();
         $text = $this->translator->get('stats.global', $lang, $stats);
 

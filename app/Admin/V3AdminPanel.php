@@ -9,6 +9,7 @@ use App\Database\Repositories\BroadcastRepository;
 use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\SettingsRepository;
+use App\Database\Repositories\SocialAiRepository;
 use App\Database\Repositories\StatsRepository;
 use App\Database\Repositories\UserRepository;
 use App\Languages\Translator;
@@ -41,7 +42,8 @@ final class V3AdminPanel
         private readonly StatsRepository $statsRepo,
         private readonly Authorization $auth,
         private readonly Translator $translator,
-        private readonly Logger $logger
+        private readonly Logger $logger,
+        private readonly ?SocialAiRepository $socialRepo = null
     ) {}
 
     // =========================================================================
@@ -105,6 +107,12 @@ final class V3AdminPanel
             'bot_admin' => $this->translator->get($botAdm ? 'common.on' : 'common.off', $lang),
             'url' => InputSanitizer::escapeHtml((string) ($src['url'] ?? '')),
         ]);
+        if (!empty($src['chat_id'])) {
+            $text .= "\n🆔 <code>" . (int) $src['chat_id'] . '</code>';
+        }
+        if (!empty($src['username'])) {
+            $text .= '  •  @' . InputSanitizer::escapeHtml((string) $src['username']);
+        }
         $kb = Keyboard::make()
             ->row([
                 Keyboard::btn(MessageFormatter::toggleIcon($active) . ' ' . $this->translator->get('ms.btn_toggle_src', $lang), "ms:t:{$id}"),
@@ -407,6 +415,88 @@ final class V3AdminPanel
         }
         $kb->back($this->translator->get('common.back', $lang), "p:{$groupId}:prf");
         $this->adminPanel->render($chatId, $msgId, $this->translator->get('prof.exceptions_title', $lang, ['count' => count($rows)]), $kb, $lang);
+    }
+
+    // =========================================================================
+    // Social AI Interaction Settings (Per-Group Admin)
+    // =========================================================================
+
+    public function showSocialAiHub(int $groupId, int $chatId, ?int $msgId, string $lang): void
+    {
+        if ($this->socialRepo === null) {
+            return;
+        }
+        $s = $this->socialRepo->getSettings($groupId);
+        $enabled = (int) ($s['is_enabled'] ?? 0) === 1;
+        $quiet = (int) ($s['quiet_mode'] ?? 0) === 1;
+        $allowedLangs = $this->socialRepo->getAllowedLangs($s);
+        $exempt = $this->socialRepo->getExemptUsers($s);
+
+        $text = $this->translator->get('si.hub_title', $lang, [
+            'status' => $this->translator->get($enabled ? 'common.enabled' : 'common.disabled', $lang),
+            'freq' => (int) ($s['frequency_pct'] ?? 60),
+            'cd_user' => (int) ($s['cooldown_user_sec'] ?? 30),
+            'cd_group' => (int) ($s['cooldown_group_sec'] ?? 10),
+            'max_hr' => (int) ($s['max_per_hour'] ?? 20),
+            'quiet' => MessageFormatter::toggleIcon($quiet),
+            'langs' => strtoupper(implode(', ', $allowedLangs)),
+            'exempt' => count($exempt),
+            'personality' => InputSanitizer::escapeHtml(mb_substr((string) ($s['personality'] ?? '-'), 0, 80, 'UTF-8')),
+        ]);
+
+        $kb = Keyboard::make()
+            ->row([
+                Keyboard::btn(MessageFormatter::toggleIcon($enabled) . ' ' . $this->translator->get('si.btn_toggle', $lang), "si:{$groupId}:t:is_enabled"),
+                Keyboard::btn(MessageFormatter::toggleIcon($quiet) . ' ' . $this->translator->get('si.btn_quiet', $lang), "si:{$groupId}:t:quiet_mode"),
+            ])
+            ->row([
+                Keyboard::btn(MessageFormatter::toggleIcon((int) ($s['auto_greetings'] ?? 1) === 1) . ' ' . $this->translator->get('si.btn_auto_greet', $lang), "si:{$groupId}:t:auto_greetings"),
+                Keyboard::btn(MessageFormatter::toggleIcon((int) ($s['reply_greetings'] ?? 1) === 1) . ' ' . $this->translator->get('si.btn_reply_greet', $lang), "si:{$groupId}:t:reply_greetings"),
+            ])
+            ->row([
+                Keyboard::btn(MessageFormatter::toggleIcon((int) ($s['reply_questions'] ?? 0) === 1) . ' ' . $this->translator->get('si.btn_reply_q', $lang), "si:{$groupId}:t:reply_questions"),
+            ])
+            ->row([
+                Keyboard::btn('25%', "si:{$groupId}:f:25"),
+                Keyboard::btn('50%', "si:{$groupId}:f:50"),
+                Keyboard::btn('75%', "si:{$groupId}:f:75"),
+                Keyboard::btn('100%', "si:{$groupId}:f:100"),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('si.btn_langs', $lang), "si:{$groupId}:langs"),
+                Keyboard::btn($this->translator->get('si.btn_personality', $lang), "si:{$groupId}:pers"),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('si.btn_limits', $lang), "si:{$groupId}:lim"),
+                Keyboard::btn($this->translator->get('si.btn_exempt', $lang), "si:{$groupId}:ex"),
+            ])
+            ->back($this->translator->get('common.back', $lang), "g:{$groupId}:hub");
+
+        $this->adminPanel->render($chatId, $msgId, $text, $kb, $lang);
+    }
+
+    public function showSocialAiLangs(int $groupId, int $chatId, ?int $msgId, string $lang): void
+    {
+        if ($this->socialRepo === null) {
+            return;
+        }
+        $s = $this->socialRepo->getSettings($groupId);
+        $allowed = $this->socialRepo->getAllowedLangs($s);
+        $kb = Keyboard::make();
+        $row = [];
+        foreach (Translator::LABELS as $code => $label) {
+            $mark = in_array($code, $allowed, true) ? '✅ ' : '⛔ ';
+            $row[] = Keyboard::btn("{$mark}{$label}", "si:{$groupId}:sl:{$code}");
+            if (count($row) === 2) {
+                $kb->row($row);
+                $row = [];
+            }
+        }
+        if ($row !== []) {
+            $kb->row($row);
+        }
+        $kb->back($this->translator->get('common.back', $lang), "si:{$groupId}:hub");
+        $this->adminPanel->render($chatId, $msgId, $this->translator->get('si.langs_title', $lang), $kb, $lang);
     }
 
     private function denyIfNotSuper(int $userId, int $chatId, ?int $msgId, string $lang): bool

@@ -29,6 +29,88 @@ final class MandatorySubRepository
         return $this->db->fetchOne('SELECT * FROM `mandatory_subscriptions` WHERE `id` = :id', [':id' => $id]);
     }
 
+    /** @return array<string, mixed>|null */
+    public function findByChatIdOrUrl(?int $chatId, string $url): ?array
+    {
+        if ($chatId !== null && $chatId !== 0) {
+            $byChat = $this->db->fetchOne(
+                'SELECT * FROM `mandatory_subscriptions` WHERE `chat_id` = :cid LIMIT 1',
+                [':cid' => $chatId]
+            );
+            if ($byChat !== null) {
+                return $byChat;
+            }
+        }
+        $cleanUrl = rtrim(trim($url), '/');
+        if ($cleanUrl !== '') {
+            return $this->db->fetchOne(
+                'SELECT * FROM `mandatory_subscriptions` WHERE TRIM(TRAILING "/" FROM `url`) = :url LIMIT 1',
+                [':url' => $cleanUrl]
+            );
+        }
+        return null;
+    }
+
+    /**
+     * Inserts or updates a mandatory subscription source without creating duplicate entries.
+     *
+     * @return array{id: int|null, duplicate: bool}
+     */
+    public function upsertSource(
+        string $sourceType,
+        ?int $chatId,
+        ?string $username,
+        string $title,
+        string $url,
+        int $addedBy,
+        bool $botIsAdmin = false,
+        bool $isActive = false
+    ): array {
+        if (!in_array($sourceType, ['channel', 'group', 'website'], true)) {
+            return ['id' => null, 'duplicate' => false];
+        }
+        $cleanTitle = InputSanitizer::cleanText($title, 150);
+        $cleanUrl = trim($url);
+        if ($cleanTitle === '' || !InputSanitizer::isSafeHttpUrl($cleanUrl)) {
+            return ['id' => null, 'duplicate' => false];
+        }
+        $cleanUser = $username !== null ? ltrim(substr(trim($username), 0, 99), '@') : null;
+        if ($cleanUser === '') {
+            $cleanUser = null;
+        }
+
+        $existing = $this->findByChatIdOrUrl($chatId, $cleanUrl);
+        if ($existing !== null) {
+            $id = (int) $existing['id'];
+            $this->db->execute(
+                'UPDATE `mandatory_subscriptions`
+                 SET `source_type` = :st,
+                     `chat_id` = COALESCE(:cid, `chat_id`),
+                     `username` = :uname,
+                     `title` = :title,
+                     `url` = :url,
+                     `is_active` = :act,
+                     `bot_is_admin` = :adm,
+                     `last_checked_at` = UTC_TIMESTAMP()
+                 WHERE `id` = :id',
+                [
+                    ':st' => $sourceType,
+                    ':cid' => $chatId,
+                    ':uname' => $cleanUser,
+                    ':title' => $cleanTitle,
+                    ':url' => $cleanUrl,
+                    ':act' => $isActive ? 1 : 0,
+                    ':adm' => $botIsAdmin ? 1 : 0,
+                    ':id' => $id,
+                ]
+            );
+            return ['id' => $id, 'duplicate' => true];
+        }
+
+        $id = $this->addSource($sourceType, $chatId, $cleanUser, $cleanTitle, $cleanUrl, $addedBy, $botIsAdmin, $isActive);
+        return ['id' => $id, 'duplicate' => false];
+    }
+
     public function addSource(
         string $sourceType,
         ?int $chatId,
@@ -57,7 +139,15 @@ final class MandatorySubRepository
         $this->db->execute(
             'INSERT INTO `mandatory_subscriptions`
                 (`source_type`, `chat_id`, `username`, `title`, `url`, `is_active`, `bot_is_admin`, `last_checked_at`, `sort_order`, `added_by`)
-             VALUES (:st, :cid, :uname, :title, :url, :act, :adm, UTC_TIMESTAMP(), :ord, :by)',
+             VALUES (:st, :cid, :uname, :title, :url, :act, :adm, UTC_TIMESTAMP(), :ord, :by)
+             ON DUPLICATE KEY UPDATE
+                `source_type` = VALUES(`source_type`),
+                `username` = VALUES(`username`),
+                `title` = VALUES(`title`),
+                `url` = VALUES(`url`),
+                `is_active` = VALUES(`is_active`),
+                `bot_is_admin` = VALUES(`bot_is_admin`),
+                `last_checked_at` = UTC_TIMESTAMP()',
             [
                 ':st' => $sourceType,
                 ':cid' => $chatId,

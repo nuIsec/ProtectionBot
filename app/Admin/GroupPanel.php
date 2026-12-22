@@ -106,6 +106,7 @@ final class GroupPanel
             ])
             ->row([
                 Keyboard::btn($this->translator->get('groups.btn_auto_replies', $lang), "ar:{$groupId}:list"),
+                Keyboard::btn($this->translator->get('si.btn_open', $lang), "si:{$groupId}:hub"),
             ])
             ->row([
                 Keyboard::btn($this->translator->get('groups.btn_lockdown', $lang), "g:{$groupId}:lck"),
@@ -217,6 +218,8 @@ final class GroupPanel
             Keyboard::btn("60{$sec}", "cs:{$groupId}:o:60"),
             Keyboard::btn("120{$sec}", "cs:{$groupId}:o:120"),
             Keyboard::btn("300{$sec}", "cs:{$groupId}:o:300"),
+        ])
+        ->row([
             Keyboard::btn($this->translator->get('act.kick', $lang), "cs:{$groupId}:f:kick"),
             Keyboard::btn($this->translator->get('act.mute', $lang), "cs:{$groupId}:f:mute"),
         ])
@@ -558,6 +561,9 @@ final class GroupPanel
             ->row([
                 Keyboard::btn(MessageFormatter::toggleIcon((int) ($gs['delete_admin_ai_command'] ?? 1) === 1) . ' ' . $this->translator->get('adv.del_admin_ai_cmd', $lang), "gt:{$groupId}:delete_admin_ai_command"),
             ])
+            ->row([
+                Keyboard::btn(MessageFormatter::toggleIcon((int) ($gs['delete_target_on_ai_command'] ?? 1) === 1) . ' ' . $this->translator->get('adv.del_target_ai_cmd', $lang), "gt:{$groupId}:delete_target_on_ai_command"),
+            ])
             ->back($this->translator->get('common.back', $lang), "g:{$groupId}:prot");
         $this->adminPanel->render($chatId, $messageId, $this->translator->get('adv.title', $lang), $kb, $lang);
     }
@@ -567,6 +573,9 @@ final class GroupPanel
         $group = $this->groupRepo->find($groupId) ?? [];
         $w = $this->settingsRepo->getWelcome($groupId);
         $gb = $this->settingsRepo->getGoodbye($groupId);
+        $wVars = is_string($w['variations_json'] ?? null) ? (json_decode($w['variations_json'], true) ?: []) : [];
+        $gbVars = is_string($gb['variations_json'] ?? null) ? (json_decode($gb['variations_json'], true) ?: []) : [];
+        $mediaType = (string) ($w['media_type'] ?? 'none');
         $text = $this->translator->get('welcome.title', $lang, [
             'group' => InputSanitizer::escapeHtml((string) ($group['title'] ?? $groupId)),
             'wel_status' => $this->translator->get(((int) ($w['is_enabled'] ?? 1) === 1) ? 'common.enabled' : 'common.disabled', $lang),
@@ -574,6 +583,12 @@ final class GroupPanel
             'del_prev' => MessageFormatter::toggleIcon((int) ($w['delete_previous'] ?? 1) === 1),
             'cap_int' => MessageFormatter::toggleIcon((int) ($w['integrate_captcha'] ?? 1) === 1),
         ]);
+        $text .= "\n" . $this->translator->get('welcome.meta_line', $lang, [
+            'w_vars' => is_array($wVars) ? count($wVars) : 0,
+            'gb_vars' => is_array($gbVars) ? count($gbVars) : 0,
+            'media' => $mediaType,
+        ]);
+
         $kb = Keyboard::make()
             ->row([
                 Keyboard::btn($this->translator->get('welcome.btn_toggle', $lang), "wt:{$groupId}:wel"),
@@ -584,10 +599,25 @@ final class GroupPanel
                 Keyboard::btn($this->translator->get('welcome.btn_edit_gb', $lang), "wi:{$groupId}:gb"),
             ])
             ->row([
+                Keyboard::btn($this->translator->get('welcome.btn_add_var', $lang), "wi:{$groupId}:wvar"),
+                Keyboard::btn($this->translator->get('welcome.btn_add_gb_var', $lang), "wi:{$groupId}:gvar"),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('welcome.btn_set_media', $lang), "wi:{$groupId}:wmed"),
+                Keyboard::btn($this->translator->get('welcome.btn_clear_media', $lang), "wt:{$groupId}:rmed"),
+            ])
+            ->row([
+                Keyboard::btn($this->translator->get('welcome.btn_preview_wel', $lang), "wt:{$groupId}:pwel"),
+                Keyboard::btn($this->translator->get('welcome.btn_preview_gb', $lang), "wt:{$groupId}:pgb"),
+            ])
+            ->row([
                 Keyboard::btn($this->translator->get('welcome.btn_del_prev', $lang), "wt:{$groupId}:del"),
                 Keyboard::btn($this->translator->get('welcome.btn_cap_int', $lang), "wt:{$groupId}:cap"),
             ])
-            ->row([Keyboard::btn($this->translator->get('welcome.btn_add_btn', $lang), "wi:{$groupId}:btn")])
+            ->row([
+                Keyboard::btn($this->translator->get('welcome.btn_add_btn', $lang), "wi:{$groupId}:btn"),
+                Keyboard::btn($this->translator->get('welcome.btn_clear_vars', $lang), "wt:{$groupId}:cvar"),
+            ])
             ->back($this->translator->get('common.back', $lang), "g:{$groupId}:hub");
         $this->adminPanel->render($chatId, $messageId, $text, $kb, $lang);
     }

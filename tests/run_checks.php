@@ -27,6 +27,7 @@ if (is_file($composerAutoload)) {
 }
 
 use App\AI\ActionParser;
+use App\AI\ModerationEngine;
 use App\AI\PrivateAssistant;
 use App\Core\Config;
 use App\Core\Env;
@@ -36,6 +37,9 @@ use App\Moderation\DurationParser;
 use App\Security\Crypto;
 use App\Security\InputSanitizer;
 use App\Services\AutoReplyService;
+use App\Services\MandatorySubMiddleware;
+use App\Services\SocialInteractionService;
+use App\Services\WelcomeService;
 use App\Telegram\BotClient;
 use App\Telegram\CommandRegistry;
 use App\Telegram\Keyboard;
@@ -193,6 +197,45 @@ $check('AutoReplyService detects Russian', AutoReplyService::detectLanguage('п�
 $check('AutoReplyService detects Spanish', AutoReplyService::detectLanguage('hola amigo') === 'es');
 $check('AutoReplyService detects English', AutoReplyService::detectLanguage('hello there') === 'en');
 $check('MessageFormatter varied confirmation non-empty', trim(MessageFormatter::variedModConfirmation('mute', 10800, 'ar')) !== '');
+
+// 7d. V4 Checks: MandatorySub parsing, obfuscation, Persian digits, colloquial commands, Social AI, Welcome templates
+$msPublic = MandatorySubMiddleware::parseIdentifierInput('https://t.me/my_channel/42?single');
+$check('MandatorySub parses public post URL', $msPublic['ok'] === true && $msPublic['target'] === '@my_channel');
+$msPrivPost = MandatorySubMiddleware::parseIdentifierInput('https://t.me/c/1234567890/15');
+$check('MandatorySub parses private post URL to -100 ID', $msPrivPost['ok'] === true && $msPrivPost['target'] === -1001234567890);
+$msInvite = MandatorySubMiddleware::parseIdentifierInput('https://t.me/+AbCdEfGhIjK123');
+$check('MandatorySub rejects private invite link explicitly', $msInvite['ok'] === false && $msInvite['reason'] === 'private_invite_link');
+$msJoinchat = MandatorySubMiddleware::parseIdentifierInput('https://t.me/joinchat/AbCdEfGhIjK');
+$check('MandatorySub rejects joinchat link explicitly', $msJoinchat['ok'] === false && $msJoinchat['reason'] === 'private_invite_link');
+$msArId = MandatorySubMiddleware::parseIdentifierInput('-١٠٠١٢٣٤٥٦٧٨٩٠');
+$check('MandatorySub parses Arabic-Indic numeric chat ID', $msArId['ok'] === true && $msArId['target'] === -1001234567890);
+
+$check('InputSanitizer strips decorative stars & bullets', InputSanitizer::normalizeForMatching('ك★س•م⚡ك') === 'كسمك');
+$check('InputSanitizer folds Arabic-Indic digits', InputSanitizer::normalizeForMatching('١٢٣') === '123');
+$check('InputSanitizer folds Persian digits', InputSanitizer::normalizeForMatching('۴۵۶') === '456');
+
+$check('DurationParser English three hours', DurationParser::parseToSeconds('mute this user for three hours') === 10800);
+$check('DurationParser Arabic ساعة', DurationParser::parseToSeconds('اكتمه ساعة') === 3600);
+$check('DurationParser Persian digits 2 hours', DurationParser::parseToSeconds('۲ ساعة') === 7200);
+
+$cmdKick = ModerationEngine::parseAdminCommandText('طلعه برا الجروب', 'ar');
+$check('ModerationEngine parses colloquial Arabic kick', $cmdKick !== null && $cmdKick['action'] === 'kick');
+$cmdMute = ModerationEngine::parseAdminCommandText('Mute this user for three hours', 'en');
+$check('ModerationEngine parses English 3h mute', $cmdMute !== null && $cmdMute['action'] === 'mute' && $cmdMute['duration_seconds'] === 10800);
+$cmdDel = ModerationEngine::parseAdminCommandText('حذفه', 'ar');
+$check('ModerationEngine parses Arabic delete', $cmdDel !== null && $cmdDel['action'] === 'delete' && $cmdDel['delete_target'] === true);
+
+$socGreet = SocialInteractionService::classifyMessage('السلام عليكم شباب', 'en');
+$check('SocialInteractionService classifies Arabic greeting', $socGreet !== null && $socGreet['kind'] === 'greeting' && $socGreet['lang'] === 'ar');
+$socQ = SocialInteractionService::classifyMessage('How does this group work?', 'ar');
+$check('SocialInteractionService classifies English question', $socQ !== null && $socQ['kind'] === 'question' && $socQ['lang'] === 'en');
+$socCmd = SocialInteractionService::classifyMessage('/start', 'ar');
+$check('SocialInteractionService ignores slash commands', $socCmd === null);
+
+$rendered = WelcomeService::renderTemplateString('Hi {first_name} in {group} ({count})!', ['title' => 'Devs', 'member_count' => 42], ['id' => 99, 'first_name' => 'Ali', 'last_name' => '']);
+$check('WelcomeService renders template placeholders', str_contains($rendered, 'Ali') && str_contains($rendered, 'Devs') && str_contains($rendered, '42'));
+$vars = WelcomeService::decodeVariations('["Hello!","Welcome!"]');
+$check('WelcomeService decodes variations JSON', count($vars) === 2 && $vars[0] === 'Hello!');
 
 // 8. Optional DB connectivity check when .env exists
 if (is_file($basePath . '/.env')) {

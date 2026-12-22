@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS `group_settings` (
     `warn_expiry_hours` INT UNSIGNED NOT NULL DEFAULT 168,
     `delete_warn_notice_after` INT UNSIGNED NOT NULL DEFAULT 0,
     `delete_admin_ai_command` TINYINT(1) NOT NULL DEFAULT 1,
+    `delete_target_on_ai_command` TINYINT(1) NOT NULL DEFAULT 1,
     `notify_owner_missing_perms` TINYINT(1) NOT NULL DEFAULT 1,
     `new_member_restrict_minutes` INT UNSIGNED NOT NULL DEFAULT 0,
     `new_member_block_media` TINYINT(1) NOT NULL DEFAULT 0,
@@ -178,8 +179,9 @@ CREATE TABLE IF NOT EXISTS `welcome_settings` (
     `is_enabled` TINYINT(1) NOT NULL DEFAULT 1,
     `message_template` TEXT NULL,
     `templates_json` JSON NULL,
+    `variations_json` JSON NULL,
     `buttons_json` JSON NULL,
-    `media_type` ENUM('none','photo','video','animation','document') NOT NULL DEFAULT 'none',
+    `media_type` ENUM('none','photo','video','animation','document','sticker') NOT NULL DEFAULT 'none',
     `media_file_id` VARCHAR(255) NULL,
     `delete_previous` TINYINT(1) NOT NULL DEFAULT 1,
     `last_welcome_message_id` BIGINT NULL,
@@ -197,8 +199,9 @@ CREATE TABLE IF NOT EXISTS `goodbye_settings` (
     `is_enabled` TINYINT(1) NOT NULL DEFAULT 0,
     `message_template` TEXT NULL,
     `templates_json` JSON NULL,
+    `variations_json` JSON NULL,
     `buttons_json` JSON NULL,
-    `media_type` ENUM('none','photo','video','animation','document') NOT NULL DEFAULT 'none',
+    `media_type` ENUM('none','photo','video','animation','document','sticker') NOT NULL DEFAULT 'none',
     `media_file_id` VARCHAR(255) NULL,
     `auto_delete_seconds` INT UNSIGNED NOT NULL DEFAULT 60,
     `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -424,7 +427,7 @@ CREATE TABLE IF NOT EXISTS `flood_tracker` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `chat_id` BIGINT NOT NULL,
     `user_id` BIGINT NOT NULL,
-    `event_type` ENUM('message','media','forward','join','duplicate') NOT NULL,
+    `event_type` VARCHAR(32) NOT NULL,
     `fingerprint` VARCHAR(64) NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
@@ -843,6 +846,7 @@ CREATE TABLE IF NOT EXISTS `mandatory_subscriptions` (
     `added_by` BIGINT NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uq_msub_chat_id` (`chat_id`),
     KEY `idx_msub_active` (`is_active`, `sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -928,5 +932,30 @@ INSERT IGNORE INTO `bot_settings` (`setting_key`, `setting_value`, `value_type`)
     ('mandatory_sub_enabled', '0', 'bool'),
     ('mandatory_sub_message_json', '{}', 'json'),
     ('global_auto_replies_enabled', '1', 'bool');
+
+-- ---------------------------------------------------------------------------
+-- 007: V4 Features (Social AI Interaction Settings)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `social_ai_settings` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `chat_id` BIGINT NOT NULL,
+    `is_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+    `auto_greetings` TINYINT(1) NOT NULL DEFAULT 1,
+    `reply_greetings` TINYINT(1) NOT NULL DEFAULT 1,
+    `reply_questions` TINYINT(1) NOT NULL DEFAULT 0,
+    `frequency_pct` TINYINT UNSIGNED NOT NULL DEFAULT 60,
+    `cooldown_user_sec` SMALLINT UNSIGNED NOT NULL DEFAULT 30,
+    `cooldown_group_sec` SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+    `max_per_hour` SMALLINT UNSIGNED NOT NULL DEFAULT 20,
+    `allowed_langs_json` JSON NULL,
+    `exempt_users_json` JSON NULL,
+    `quiet_mode` TINYINT(1) NOT NULL DEFAULT 0,
+    `personality` VARCHAR(500) NULL,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uq_social_ai_chat` (`chat_id`),
+    CONSTRAINT `fk_social_ai_chat` FOREIGN KEY (`chat_id`) REFERENCES `groups` (`chat_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

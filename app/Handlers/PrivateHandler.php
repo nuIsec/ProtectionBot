@@ -18,6 +18,7 @@ use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\SettingsRepository;
+use App\Database\Repositories\SocialAiRepository;
 use App\Database\Repositories\StartScreenRepository;
 use App\Database\Repositories\UserRepository;
 use App\Languages\Translator;
@@ -28,6 +29,7 @@ use App\Security\RateLimiter;
 use App\Services\BroadcastService;
 use App\Services\ConversationService;
 use App\Services\MandatorySubMiddleware;
+use App\Services\WelcomeService;
 use App\Telegram\BotClient;
 use App\Telegram\Keyboard;
 
@@ -62,7 +64,8 @@ final class PrivateHandler
         private readonly BroadcastRepository $bcRepo,
         private readonly BroadcastService $bcService,
         private readonly AutoReplyRepository $arRepo,
-        private readonly DevChannelRepository $dcRepo
+        private readonly DevChannelRepository $dcRepo,
+        private readonly ?SocialAiRepository $socialRepo = null
     ) {}
 
     /**
@@ -184,6 +187,37 @@ final class PrivateHandler
                 return;
             }
             $this->handleBroadcastCompose($userId, $chatId, $message, $ctx, $lang);
+            return;
+        }
+
+        // Super-admin Mandatory Subscription source capture accepts text, URL, chat ID, OR forwarded messages (even without text)
+        if ($key === 'ms_add_ch' || $key === 'ms_add_gr') {
+            if (!$this->auth->isSuperAdmin($userId)) {
+                $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
+                return;
+            }
+            $this->handleMandatorySubCapture($userId, $chatId, $message, $key === 'ms_add_gr' ? 'group' : 'channel', $lang);
+            return;
+        }
+
+        // Group Welcome/Goodbye media upload accepts photo, video, animation, document, or sticker
+        if ($key === 'wel_media') {
+            if ($groupId === null) {
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                return;
+            }
+            $extracted = $this->extractWelcomeMedia($message);
+            if ($extracted === null) {
+                $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                return;
+            }
+            $this->settingsRepo->updateWelcome($groupId, [
+                'media_type' => $extracted['type'],
+                'media_file_id' => $extracted['file_id'],
+            ]);
+            $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+            $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
             return;
         }
 
@@ -310,6 +344,34 @@ final class PrivateHandler
                 if ($groupId !== null) {
                     $this->settingsRepo->updateGoodbye($groupId, ['message_template' => InputSanitizer::cleanText($text, 2000)]);
                     $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'wel_var':
+            case 'gb_var':
+                if ($groupId !== null) {
+                    $clean = InputSanitizer::cleanText($text, 2000);
+                    if ($clean === '') {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                        $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
+                        return;
+                    }
+                    $isGb = $key === 'gb_var';
+                    $cfg = $isGb ? $this->settingsRepo->getGoodbye($groupId) : $this->settingsRepo->getWelcome($groupId);
+                    $vars = WelcomeService::decodeVariations(is_string($cfg['variations_json'] ?? null) ? $cfg['variations_json'] : null);
+                    if (count($vars) >= 15) {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    } else {
+                        $vars[] = $clean;
+                        $json = (string) json_encode($vars, JSON_UNESCAPED_UNICODE);
+                        if ($isGb) {
+                            $this->settingsRepo->updateGoodbye($groupId, ['variations_json' => $json]);
+                        } else {
+                            $this->settingsRepo->updateWelcome($groupId, ['variations_json' => $json]);
+                        }
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    }
                     $this->groupPanel->showWelcome($groupId, $chatId, null, $lang);
                 }
                 return;
@@ -450,25 +512,6 @@ final class PrivateHandler
                 }
                 $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
                 $this->adminPanel->showStartButtonsList($userId, $chatId, null, $lang);
-                return;
-
-            case 'ms_add_ch':
-            case 'ms_add_gr':
-                if (!$this->auth->isSuperAdmin($userId)) {
-                    $this->bot->sendMessage($chatId, $this->translator->get('bot.super_only', $lang));
-                    return;
-                }
-                $srcType = $key === 'ms_add_gr' ? 'group' : 'channel';
-                $check = $this->msubMiddleware->verifyBotIsAdmin($text);
-                if (!$check['ok'] || $check['chat_id'] === null || $check['url'] === '') {
-                    $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
-                    $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
-                    return;
-                }
-                $isAdmin = $check['is_admin'];
-                $this->msubRepo->addSource($srcType, $check['chat_id'], $check['username'], $check['title'], $check['url'], $userId, $isAdmin, $isAdmin);
-                $this->bot->sendMessage($chatId, $this->translator->get($isAdmin ? 'ms.added' : 'ms.bot_not_admin', $lang));
-                $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
                 return;
 
             case 'ms_add_wb':
@@ -671,6 +714,46 @@ final class PrivateHandler
                     $this->v3Panel->showProfanityExceptions($groupId, $chatId, null, $lang);
                 }
                 return;
+
+            case 'si_pers':
+                if ($groupId !== null && $this->socialRepo !== null) {
+                    $val = trim($text) === '-' ? null : InputSanitizer::cleanText($text, 480);
+                    $this->socialRepo->updateField($groupId, 'personality', $val);
+                    $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    $this->v3Panel->showSocialAiHub($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'si_lim':
+                if ($groupId !== null && $this->socialRepo !== null) {
+                    $parts = array_map('trim', explode('|', $text));
+                    if (count($parts) === 3 && ctype_digit($parts[0]) && ctype_digit($parts[1]) && ctype_digit($parts[2])) {
+                        $cdUser = max(0, min(3600, (int) $parts[0]));
+                        $cdGroup = max(0, min(3600, (int) $parts[1]));
+                        $maxHr = max(1, min(500, (int) $parts[2]));
+                        $this->socialRepo->updateField($groupId, 'cooldown_user_sec', $cdUser);
+                        $this->socialRepo->updateField($groupId, 'cooldown_group_sec', $cdGroup);
+                        $this->socialRepo->updateField($groupId, 'max_per_hour', $maxHr);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    } else {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    }
+                    $this->v3Panel->showSocialAiHub($groupId, $chatId, null, $lang);
+                }
+                return;
+
+            case 'si_exempt':
+                if ($groupId !== null && $this->socialRepo !== null) {
+                    $targetId = $this->resolveUserId($text);
+                    if ($targetId > 0) {
+                        $this->socialRepo->toggleExemptUser($groupId, $targetId);
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.saved', $lang));
+                    } else {
+                        $this->bot->sendMessage($chatId, $this->translator->get('common.invalid_input', $lang));
+                    }
+                    $this->v3Panel->showSocialAiHub($groupId, $chatId, null, $lang);
+                }
+                return;
         }
 
         $kb = Keyboard::make()->back($this->translator->get('common.home', $lang), 'm:home');
@@ -707,6 +790,80 @@ final class PrivateHandler
             return null;
         }
         return trim($fileId);
+    }
+
+    /**
+     * Resolves and verifies a mandatory subscription channel/group from text, URL, chat ID, or forwarded message.
+     * Always responds explicitly with actionable errors or a rich confirmation card.
+     *
+     * @param array<string, mixed> $message
+     */
+    private function handleMandatorySubCapture(int $userId, int $chatId, array $message, string $srcType, string $lang): void
+    {
+        $check = $this->msubMiddleware->resolveAndVerifyFromMessage($message, $srcType);
+        if (!$check['ok'] || $check['chat_id'] === null || $check['url'] === '') {
+            $errKey = match ($check['reason']) {
+                'private_invite_link' => 'ms.err_private_invite',
+                'forwarded_from_user' => 'ms.err_fwd_user',
+                'invalid_format', 'empty' => 'ms.err_invalid_format',
+                default => 'ms.err_unaccessible',
+            };
+            $msg = $this->translator->get($errKey, $lang);
+            if ($errKey === 'ms.err_unaccessible' && $check['api_error'] !== '') {
+                $msg .= "\n<code>" . InputSanitizer::escapeHtml($check['api_error']) . '</code>';
+            }
+            $this->bot->sendMessage($chatId, $msg);
+            $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+            return;
+        }
+
+        $resolvedType = $check['chat_type'] === 'channel' ? 'channel' : 'group';
+        $isAdmin = $check['is_admin'];
+        $saved = $this->msubRepo->upsertSource(
+            $resolvedType,
+            $check['chat_id'],
+            $check['username'],
+            $check['title'],
+            $check['url'],
+            $userId,
+            $isAdmin,
+            $isAdmin
+        );
+        $summary = $this->translator->get('ms.summary_card', $lang, [
+            'title' => InputSanitizer::escapeHtml($check['title']),
+            'username' => $check['username'] !== null ? '@' . InputSanitizer::escapeHtml($check['username']) : '-',
+            'chat_id' => (string) $check['chat_id'],
+            'type' => $resolvedType,
+            'bot_admin' => $this->translator->get($isAdmin ? 'common.on' : 'common.off', $lang),
+            'active' => $this->translator->get($isAdmin ? 'common.enabled' : 'common.disabled', $lang),
+            'dup' => $this->translator->get($saved['duplicate'] ? 'ms.updated_existing' : 'ms.added_new', $lang),
+        ]);
+        if (!$isAdmin) {
+            $summary .= "\n\n" . $this->translator->get('ms.bot_not_admin', $lang);
+        }
+        $this->bot->sendMessage($chatId, $summary);
+        $this->v3Panel->showMandatorySubHub($userId, $chatId, null, $lang);
+    }
+
+    /**
+     * Extracts supported welcome/goodbye media from a Telegram message.
+     *
+     * @param array<string, mixed> $message
+     * @return array{type: string, file_id: string}|null
+     */
+    private function extractWelcomeMedia(array $message): ?array
+    {
+        if (!empty($message['photo']) && is_array($message['photo'])) {
+            $fid = $this->extractValidTelegramPhotoId($message);
+            return $fid !== null ? ['type' => 'photo', 'file_id' => $fid] : null;
+        }
+        foreach (['video', 'animation', 'document', 'sticker'] as $mType) {
+            $fid = $message[$mType]['file_id'] ?? null;
+            if (is_string($fid) && trim($fid) !== '' && strlen($fid) <= 255) {
+                return ['type' => $mType, 'file_id' => trim($fid)];
+            }
+        }
+        return null;
     }
 
     private function resolveUserId(string $input): int

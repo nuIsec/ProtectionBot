@@ -42,6 +42,14 @@ Every module has its own independent toggle, configuration screen, and real back
 - **Multilingual Auto-Replies**: Language detection (`ar`/`en`/`es`/`zh`/`ru`), random response selection, global/group triggers, loop prevention, starter polite seeds, and JSON import/export.
 - **Updates / Development Channel Manager**: DB-backed button with per-language labels, `/start` & `/help` placement toggles, and live preview (never hardcoded).
 
+### V4 Upgrades & Fixes
+- **Mandatory Subscription Identification & Verification**: Accepts `@username`, public URLs (including `/s/` and post links), private post links (`t.me/c/ID/MSG`), numeric IDs (`-100...` including Arabic-Indic/Persian digits), forwarded messages (Bot API 7+ `forward_origin` and legacy `forward_from_chat`), and super-admin-only `/subadd` inside target groups (deleted immediately, confirmed privately). Explicitly rejects private invite links (`t.me/+...`, `joinchat/...`), prevents duplicates via `UNIQUE KEY uq_msub_chat_id`, and returns rich summary cards with real Telegram API error details.
+- **Advanced Obfuscation & Colloquial AI Reply Moderation**: Normalizes Arabic-Indic/Persian digits, combining marks, math alphanumeric lookalikes, and decorative Unicode symbols; evaluates short insults (≥2 chars); strictly separates `$targetMsgId` vs `$adminMsgId` on reply commands (default `delete_target_on_ai_command = 1`); never reports failed deletions as successful; expands colloquial AR/EN commands and word durations.
+- **Controlled Social AI Interaction (`social_ai_settings`)**: Per-group opt-in social greeting/question responder with frequency %, user/group cooldowns, hourly cap, quiet mode, allowed languages, exempt users, and custom personality.
+- **Upgraded Welcome & Goodbye Engine**: Multiple random variations (`variations_json`), sticker support (`sendSticker`), private admin preview, and `left_chat_member` handling with 60-second deduplication (`leave_dedup`).
+- **Role-Gated Private `/start` & Mobile-Balanced Menus**: Hides `Bot Settings`, `Global Stats`, and group-admin controls from ordinary users (and global controls from delegated group admins); enforces server-side authorization on every menu route; keeps welcome image strictly on private `/start`.
+- **Open-Source Research**: See [`docs/GITHUB_RESEARCH_V4.md`](docs/GITHUB_RESEARCH_V4.md) (36 search-verified public repositories, honestly disclosing metadata-only inspection).
+
 ### First-Class AI Integration (Gemini, Groq, OpenRouter)
 - **Official Provider APIs** with **dynamic model discovery** via each provider's live `/models` endpoint (no obsolete hardcoded model IDs):
   - Google Gemini: `https://generativelanguage.googleapis.com/v1beta`
@@ -123,7 +131,7 @@ Run the idempotent migration runner:
 ```bash
 php migrate.php
 ```
-This applies all 6 migration files (`001`–`006`), creates the normalized InnoDB tables (including V3 `profanity_exceptions`, `mandatory_subscriptions`, `broadcast_jobs`, `broadcast_logs`, `auto_replies`, `auto_reply_responses`, `dev_channel_settings`, and `captcha_challenges.active_key` unique lock) + `schema_migrations`, and seeds default `bot_settings`, `ai_providers`, localized start-screen defaults, and starter polite multilingual auto-replies without overwriting existing user/group languages.
+This applies all 7 migration files (`001`–`007`), creates the normalized InnoDB tables (including V3 `profanity_exceptions`, `mandatory_subscriptions`, `broadcast_jobs`, `broadcast_logs`, `auto_replies`, `auto_reply_responses`, `dev_channel_settings`, `captcha_challenges.active_key` unique lock, and V4 `social_ai_settings`, `delete_target_on_ai_command`, `uq_msub_chat_id`, `variations_json`, and `sticker` media support) + `schema_migrations`, and seeds default `bot_settings`, `ai_providers`, localized start-screen defaults, and starter polite multilingual auto-replies without overwriting existing user/group languages.
 
 *(A consolidated reference file is also available at `database/schema/schema.sql`.)*
 

@@ -111,20 +111,28 @@ final class InputSanitizer
         $s = mb_strtolower($text, 'UTF-8');
 
         // Remove invisible zero-width & directional override chars
-        $s = (string) preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}]/u', '', $s);
+        $s = (string) preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}\x{FE00}-\x{FE0F}]/u', '', $s);
 
-        // Remove Arabic diacritics (tashkeel) and tatweel
-        $s = (string) preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $s);
+        // Remove Arabic diacritics (tashkeel), tatweel, and stray combining marks (Zalgo / decorative accents)
+        $s = (string) preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}\p{Mn}\p{Me}]/u', '', $s);
 
         // Fold fullwidth ASCII characters (ａ-ｚ, ０-９) to ASCII
         $s = (string) preg_replace_callback('/[\x{FF01}-\x{FF5E}]/u', static fn(array $m): string => chr(mb_ord($m[0], 'UTF-8') - 0xFEE0), $s);
+
+        // Fold Arabic-Indic (٠-٩) & Persian (۰-۹) digits to ASCII before leetspeak folding
+        $s = strtr($s, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
 
         // Fold common Cyrillic/Greek/Persian/Arabic confusable homoglyphs
         $s = strtr($s, [
             // Arabic / Persian variants
             'أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا',
             'ى' => 'ي', 'ة' => 'ه', 'ؤ' => 'و', 'ئ' => 'ي',
-            'ک' => 'ك', 'ی' => 'ي', 'گ' => 'ك', 'پ' => 'ب',
+            'ک' => 'ك', 'ی' => 'ي', 'گ' => 'ك', 'پ' => 'ب', 'چ' => 'ج', 'ژ' => 'ز',
             // Cyrillic homoglyphs (lookalikes of Latin letters)
             'а' => 'a', 'е' => 'e', 'о' => 'o', 'р' => 'p', 'с' => 'c',
             'х' => 'x', 'у' => 'y', 'і' => 'i', 'к' => 'k', 'м' => 'm',
@@ -136,8 +144,16 @@ final class InputSanitizer
             '6' => 'g', '7' => 't', '8' => 'b', '@' => 'a', '$' => 's', '!' => 'i',
         ]);
 
-        // Strip punctuation/symbols inserted inside words (e.g., k*smk -> ksmk, ك*سمك -> كسمك, f.u.c.k -> fuck)
-        $s = (string) preg_replace('/(?<=[\p{L}\p{N}])[._\-*\/\\|+~`^#&]+(?=[\p{L}\p{N}])/u', '', $s);
+        // Fold mathematical bold/italic/script/monospace ASCII letters (U+1D400..U+1D6A3)
+        $s = (string) preg_replace_callback('/[\x{1D400}-\x{1D6A3}]/u', static function (array $m): string {
+            $cp = mb_ord($m[0], 'UTF-8');
+            $offset = $cp - 0x1D400;
+            $inBlock = $offset % 52;
+            return $inBlock < 26 ? chr(ord('a') + $inBlock) : chr(ord('a') + ($inBlock - 26));
+        }, $s);
+
+        // Strip punctuation & decorative Unicode symbols inserted inside words (e.g., k*smk, ك★سمك, f.u.c.k)
+        $s = (string) preg_replace('/(?<=[\p{L}\p{N}])[._\-*\/\\|+~`^#&·•▪▫◆◇★☆♦♥♡⚡🔥✨]+(?=[\p{L}\p{N}])/u', '', $s);
 
         // Collapse spaced-out sequences of 3+ single letters (e.g. "f u c k" -> "fuck", "ك س م ك" -> "كسمك")
         $s = (string) preg_replace_callback(

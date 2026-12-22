@@ -53,6 +53,7 @@ final class GroupRepository
             $this->db->execute('INSERT IGNORE INTO `ai_settings` (`chat_id`, `response_language`) VALUES (:cid, :lang)', [':cid' => $chatId, ':lang' => $this->defaultLang]);
             $this->db->execute('INSERT IGNORE INTO `welcome_settings` (`chat_id`) VALUES (:cid)', [':cid' => $chatId]);
             $this->db->execute('INSERT IGNORE INTO `goodbye_settings` (`chat_id`) VALUES (:cid)', [':cid' => $chatId]);
+            $this->db->execute('INSERT IGNORE INTO `social_ai_settings` (`chat_id`) VALUES (:cid)', [':cid' => $chatId]);
         });
     }
 

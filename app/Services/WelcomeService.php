@@ -14,8 +14,11 @@ use App\Telegram\Keyboard;
 use App\Telegram\MessageFormatter;
 
 /**
- * Handles welcome and goodbye messages with variables, multilingual templates,
- * optional media, custom inline URL buttons, previous-welcome cleanup, and auto-deletion.
+ * Handles welcome and goodbye messages with:
+ *  - Variables ({first_name}, {name}, {mention}, {username}, {id}, {group}, {title}, {count})
+ *  - Multilingual templates (templates_json) & multiple random variations (variations_json)
+ *  - Optional media including photo, video, animation, document, and sticker
+ *  - Custom inline URL buttons, previous-welcome cleanup, auto-deletion, and admin preview
  */
 final class WelcomeService
 {
@@ -46,14 +49,10 @@ final class WelcomeService
         }
 
         $template = $this->pickTemplate($cfg, $lang, 'welcome.default_message');
-        $text = $this->renderTemplate($template, $group, $member);
+        $text = self::renderTemplateString($template, $group, $member);
         $text = MessageFormatter::applyDirection($text, $lang);
         $keyboard = $this->buildCustomButtons($cfg['buttons_json'] ?? null);
-
-        $opts = [];
-        if ($keyboard !== null) {
-            $opts['reply_markup'] = $keyboard;
-        }
+        $opts = $keyboard !== null ? ['reply_markup' => $keyboard] : [];
 
         $res = $this->sendWithOptionalMedia($chatId, $text, (string) ($cfg['media_type'] ?? 'none'), (string) ($cfg['media_file_id'] ?? ''), $opts);
         if (($res['ok'] ?? false) === true && isset($res['result']['message_id'])) {
@@ -81,7 +80,7 @@ final class WelcomeService
         $lang = $this->translator->normalizeLang((string) ($group['language_code'] ?? 'ar'));
 
         $template = $this->pickTemplate($cfg, $lang, 'goodbye.default_message');
-        $text = $this->renderTemplate($template, $group, $member);
+        $text = self::renderTemplateString($template, $group, $member);
         $text = MessageFormatter::applyDirection($text, $lang);
         $keyboard = $this->buildCustomButtons($cfg['buttons_json'] ?? null);
         $opts = $keyboard !== null ? ['reply_markup' => $keyboard] : [];
@@ -96,27 +95,54 @@ final class WelcomeService
     }
 
     /**
-     * @param array<string, mixed> $cfg
+     * Sends a live preview of the group's welcome or goodbye message to an admin's private chat.
      */
-    private function pickTemplate(array $cfg, string $lang, string $fallbackKey): string
+    public function previewToPrivate(int $groupId, int $adminChatId, string $kind, array $sampleMember): void
     {
-        if (!empty($cfg['templates_json'])) {
-            $templates = json_decode((string) $cfg['templates_json'], true);
-            if (is_array($templates) && !empty($templates[$lang])) {
-                return (string) $templates[$lang];
-            }
-        }
-        if (!empty($cfg['message_template'])) {
-            return (string) $cfg['message_template'];
-        }
-        return $this->translator->get($fallbackKey, $lang);
+        $isGoodbye = $kind === 'goodbye';
+        $cfg = $isGoodbye ? $this->settingsRepo->getGoodbye($groupId) : $this->settingsRepo->getWelcome($groupId);
+        $group = $this->groupRepo->find($groupId) ?? ['title' => (string) $groupId, 'member_count' => 128];
+        $lang = $this->translator->normalizeLang((string) ($group['language_code'] ?? 'ar'));
+
+        $fallbackKey = $isGoodbye ? 'goodbye.default_message' : 'welcome.default_message';
+        $template = $this->pickTemplate($cfg, $lang, $fallbackKey);
+        $text = MessageFormatter::applyDirection(self::renderTemplateString($template, $group, $sampleMember), $lang);
+        $keyboard = $this->buildCustomButtons($cfg['buttons_json'] ?? null);
+        $opts = $keyboard !== null ? ['reply_markup' => $keyboard] : [];
+
+        $this->sendWithOptionalMedia($adminChatId, $text, (string) ($cfg['media_type'] ?? 'none'), (string) ($cfg['media_file_id'] ?? ''), $opts);
     }
 
     /**
+     * Decodes stored variations_json as a clean list of non-empty template strings.
+     *
+     * @return list<string>
+     */
+    public static function decodeVariations(?string $json): array
+    {
+        if ($json === null || trim($json) === '') {
+            return [];
+        }
+        $decoded = json_decode($json, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $out = [];
+        foreach ($decoded as $item) {
+            if (is_string($item) && trim($item) !== '') {
+                $out[] = trim($item);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Pure helper for rendering placeholders safely (HTML-escaped).
+     *
      * @param array<string, mixed> $group
      * @param array<string, mixed> $member
      */
-    private function renderTemplate(string $template, array $group, array $member): string
+    public static function renderTemplateString(string $template, array $group, array $member): string
     {
         $userId = (int) ($member['id'] ?? 0);
         $firstName = trim((string) ($member['first_name'] ?? ''));
@@ -136,6 +162,30 @@ final class WelcomeService
             'title' => $groupTitle,
             'count' => $count,
         ]);
+    }
+
+    /**
+     * Picks a random variation if variations_json is populated; otherwise language-specific template,
+     * then single message_template, then default localized translation.
+     *
+     * @param array<string, mixed> $cfg
+     */
+    private function pickTemplate(array $cfg, string $lang, string $fallbackKey): string
+    {
+        $variations = self::decodeVariations(is_string($cfg['variations_json'] ?? null) ? $cfg['variations_json'] : null);
+        if ($variations !== []) {
+            return $variations[random_int(0, count($variations) - 1)];
+        }
+        if (!empty($cfg['templates_json'])) {
+            $templates = json_decode((string) $cfg['templates_json'], true);
+            if (is_array($templates) && !empty($templates[$lang])) {
+                return (string) $templates[$lang];
+            }
+        }
+        if (!empty($cfg['message_template'])) {
+            return (string) $cfg['message_template'];
+        }
+        return $this->translator->get($fallbackKey, $lang);
     }
 
     /** @return array<string, mixed>|null */
@@ -174,6 +224,10 @@ final class WelcomeService
     private function sendWithOptionalMedia(int $chatId, string $text, string $mediaType, string $fileId, array $options): array
     {
         if ($fileId !== '' && $mediaType !== 'none') {
+            if ($mediaType === 'sticker') {
+                $this->bot->sendSticker($chatId, $fileId);
+                return $this->bot->sendMessage($chatId, $text, $options);
+            }
             return match ($mediaType) {
                 'photo' => $this->bot->sendPhoto($chatId, $fileId, $text, $options),
                 'video' => $this->bot->sendVideo($chatId, $fileId, $text, $options),

@@ -17,6 +17,7 @@ use App\Database\Repositories\DevChannelRepository;
 use App\Database\Repositories\GroupRepository;
 use App\Database\Repositories\MandatorySubRepository;
 use App\Database\Repositories\SettingsRepository;
+use App\Database\Repositories\SocialAiRepository;
 use App\Database\Repositories\StartScreenRepository;
 use App\Database\Repositories\UserRepository;
 use App\Languages\Translator;
@@ -30,6 +31,7 @@ use App\Security\RateLimiter;
 use App\Services\BroadcastService;
 use App\Services\ConversationService;
 use App\Services\MandatorySubMiddleware;
+use App\Services\WelcomeService;
 use App\Telegram\BotClient;
 use App\Telegram\CommandRegistry;
 use App\Telegram\Keyboard;
@@ -67,7 +69,9 @@ final class CallbackHandler
         private readonly BroadcastRepository $bcRepo,
         private readonly BroadcastService $bcService,
         private readonly AutoReplyRepository $arRepo,
-        private readonly DevChannelRepository $dcRepo
+        private readonly DevChannelRepository $dcRepo,
+        private readonly ?SocialAiRepository $socialRepo = null,
+        private readonly ?WelcomeService $welcomeService = null
     ) {}
 
     /** @param array<string, mixed> $cb */
@@ -429,6 +433,15 @@ final class CallbackHandler
                 } elseif ($sub === 'cap') {
                     $w = $this->settingsRepo->getWelcome($gid);
                     $this->settingsRepo->updateWelcome($gid, ['integrate_captcha' => ((int) ($w['integrate_captcha'] ?? 1)) === 1 ? 0 : 1]);
+                } elseif ($sub === 'rmed') {
+                    $this->settingsRepo->updateWelcome($gid, ['media_type' => 'none', 'media_file_id' => null]);
+                } elseif ($sub === 'cvar') {
+                    $this->settingsRepo->updateWelcome($gid, ['variations_json' => null]);
+                    $this->settingsRepo->updateGoodbye($gid, ['variations_json' => null]);
+                } elseif ($sub === 'pwel') {
+                    $this->welcomeService?->previewToPrivate($gid, $chatId, 'welcome', $from);
+                } elseif ($sub === 'pgb') {
+                    $this->welcomeService?->previewToPrivate($gid, $chatId, 'goodbye', $from);
                 }
                 $this->groupPanel->showWelcome($gid, $chatId, $msgId, $lang);
                 break;
@@ -439,9 +452,21 @@ final class CallbackHandler
                     return;
                 }
                 $sub = $parts[2] ?? 'wel';
-                $stateMap = ['wel' => 'wel_msg', 'gb' => 'gb_msg', 'btn' => 'wel_btn'];
+                $stateMap = [
+                    'wel' => 'wel_msg',
+                    'gb' => 'gb_msg',
+                    'btn' => 'wel_btn',
+                    'wvar' => 'wel_var',
+                    'gvar' => 'gb_var',
+                    'wmed' => 'wel_media',
+                ];
                 $this->conversation->set($userId, $stateMap[$sub] ?? 'wel_msg', $gid);
-                $promptKey = $sub === 'btn' ? 'welcome.prompt_btn' : 'welcome.prompt_msg';
+                $promptKey = match ($sub) {
+                    'btn' => 'welcome.prompt_btn',
+                    'wvar', 'gvar' => 'welcome.prompt_var',
+                    'wmed' => 'welcome.prompt_media',
+                    default => 'welcome.prompt_msg',
+                };
                 $this->promptInput($chatId, $msgId, $this->translator->get($promptKey, $lang), "g:{$gid}:wel", $lang);
                 break;
 
@@ -539,6 +564,10 @@ final class CallbackHandler
             case 'pe':
                 $this->handleProfanityExcRoute($parts, $userId, $chatId, $msgId, $cbId, $lang);
                 return;
+
+            case 'si':
+                $this->handleSocialAiRoute($parts, $userId, $chatId, $msgId, $cbId, $lang);
+                return;
         }
 
         $this->bot->answerCallbackQuery($cbId);
@@ -546,6 +575,18 @@ final class CallbackHandler
 
     private function handleMainMenu(string $section, int $page, int $userId, int $chatId, ?int $msgId, string $lang): void
     {
+        $isSuper = $this->auth->isSuperAdmin($userId);
+        if (in_array($section, ['bot', 'stats'], true) && !$isSuper) {
+            $kb = Keyboard::make()->back($this->translator->get('common.back', $lang), 'm:home');
+            $this->adminPanel->render($chatId, $msgId, $this->translator->get('bot.super_only', $lang), $kb, $lang);
+            return;
+        }
+        if (in_array($section, ['groups', 'prot', 'users'], true) && !$isSuper && $this->groupRepo->countAccessibleGroups($userId, false) === 0) {
+            $kb = Keyboard::make()->back($this->translator->get('common.back', $lang), 'm:home');
+            $this->adminPanel->render($chatId, $msgId, $this->translator->get('common.unauthorized', $lang), $kb, $lang);
+            return;
+        }
+
         match ($section) {
             'groups' => $this->groupPanel->showGroupsList($userId, $chatId, $msgId, $lang, $page, 'hub'),
             'prot' => $this->groupPanel->showGroupsList($userId, $chatId, $msgId, $lang, $page, 'prot'),
@@ -1044,10 +1085,14 @@ final class CallbackHandler
                 $id = (int) ($parts[2] ?? 0);
                 $src = $this->msubRepo->find($id);
                 if ($src !== null && ($src['source_type'] ?? '') !== 'website') {
-                    $target = !empty($src['username']) ? '@' . $src['username'] : (string) ($src['chat_id'] ?? '');
+                    $target = !empty($src['chat_id']) ? (int) $src['chat_id'] : (!empty($src['username']) ? '@' . $src['username'] : '');
                     $res = $this->msubMiddleware->verifyBotIsAdmin($target);
                     $this->msubRepo->updateBotAdminStatus($id, $res['is_admin']);
-                    $this->bot->answerCallbackQuery($cbId, $this->translator->get($res['is_admin'] ? 'ms.admin_ok' : 'ms.bot_not_admin', $lang), true);
+                    $alert = $this->translator->get($res['is_admin'] ? 'ms.admin_ok' : 'ms.bot_not_admin', $lang);
+                    if (!$res['is_admin'] && $res['api_error'] !== '') {
+                        $alert = mb_substr($alert . ' (' . $res['api_error'] . ')', 0, 195, 'UTF-8');
+                    }
+                    $this->bot->answerCallbackQuery($cbId, $alert, true);
                     $this->v3Panel->showMandatorySubDetail($userId, $id, $chatId, $msgId, $lang);
                     return;
                 }
@@ -1059,11 +1104,15 @@ final class CallbackHandler
                 if ($src !== null) {
                     $wantActive = ((int) ($src['is_active'] ?? 0)) !== 1;
                     if ($wantActive && ($src['source_type'] ?? '') !== 'website') {
-                        $target = !empty($src['username']) ? '@' . $src['username'] : (string) ($src['chat_id'] ?? '');
+                        $target = !empty($src['chat_id']) ? (int) $src['chat_id'] : (!empty($src['username']) ? '@' . $src['username'] : '');
                         $res = $this->msubMiddleware->verifyBotIsAdmin($target);
                         if (!$res['is_admin']) {
                             $this->msubRepo->setActive($id, false, false);
-                            $this->bot->answerCallbackQuery($cbId, $this->translator->get('ms.bot_not_admin', $lang), true);
+                            $alert = $this->translator->get('ms.bot_not_admin', $lang);
+                            if ($res['api_error'] !== '') {
+                                $alert = mb_substr($alert . ' (' . $res['api_error'] . ')', 0, 195, 'UTF-8');
+                            }
+                            $this->bot->answerCallbackQuery($cbId, $alert, true);
                             $this->v3Panel->showMandatorySubDetail($userId, $id, $chatId, $msgId, $lang);
                             return;
                         }
@@ -1308,6 +1357,54 @@ final class CallbackHandler
             $this->v3Panel->showProfanityExceptions($gid, $chatId, $msgId, $lang);
         } else {
             $this->v3Panel->showProfanityExceptions($gid, $chatId, $msgId, $lang);
+        }
+        $this->bot->answerCallbackQuery($cbId);
+    }
+
+    /** @param list<string> $parts */
+    private function handleSocialAiRoute(array $parts, int $userId, int $chatId, ?int $msgId, string $cbId, string $lang): void
+    {
+        $gid = (int) ($parts[1] ?? 0);
+        if (!$this->requireManage($cbId, $gid, $userId, $lang)) {
+            return;
+        }
+        if ($this->socialRepo === null) {
+            $this->bot->answerCallbackQuery($cbId);
+            return;
+        }
+        $sub = $parts[2] ?? 'hub';
+        switch ($sub) {
+            case 't':
+                $this->socialRepo->toggleField($gid, (string) ($parts[3] ?? 'is_enabled'));
+                $this->v3Panel->showSocialAiHub($gid, $chatId, $msgId, $lang);
+                break;
+            case 'f':
+                $pct = max(1, min(100, (int) ($parts[3] ?? 60)));
+                $this->socialRepo->updateField($gid, 'frequency_pct', $pct);
+                $this->v3Panel->showSocialAiHub($gid, $chatId, $msgId, $lang);
+                break;
+            case 'langs':
+                $this->v3Panel->showSocialAiLangs($gid, $chatId, $msgId, $lang);
+                break;
+            case 'sl':
+                $this->socialRepo->toggleAllowedLang($gid, (string) ($parts[3] ?? 'ar'));
+                $this->v3Panel->showSocialAiLangs($gid, $chatId, $msgId, $lang);
+                break;
+            case 'pers':
+                $this->conversation->set($userId, 'si_pers', $gid);
+                $this->promptInput($chatId, $msgId, $this->translator->get('si.prompt_personality', $lang), "si:{$gid}:hub", $lang);
+                break;
+            case 'lim':
+                $this->conversation->set($userId, 'si_lim', $gid);
+                $this->promptInput($chatId, $msgId, $this->translator->get('si.prompt_limits', $lang), "si:{$gid}:hub", $lang);
+                break;
+            case 'ex':
+                $this->conversation->set($userId, 'si_exempt', $gid);
+                $this->promptInput($chatId, $msgId, $this->translator->get('si.prompt_exempt', $lang), "si:{$gid}:hub", $lang);
+                break;
+            default:
+                $this->v3Panel->showSocialAiHub($gid, $chatId, $msgId, $lang);
+                break;
         }
         $this->bot->answerCallbackQuery($cbId);
     }

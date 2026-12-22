@@ -155,17 +155,27 @@ final class ModerationEngine
             return true;
         }
 
-        // Execute approved moderation action using the EXACT issue timestamp from the admin message!
-        $executed = $this->executeAdminAction($chatId, $targetUserId, $targetName, $targetMsgId, $actorId, $parsed, $issuedTimestamp);
-
+        // Load group settings BEFORE executing so delete_target_on_ai_command is respected independently of admin message deletion
         $groupSettings = $this->settingsRepo->getGroupSettings($chatId);
-        if ($executed && (int) ($groupSettings['delete_admin_ai_command'] ?? 1) === 1 && $adminMsgId > 0) {
+        $deleteTargetDefault = (int) ($groupSettings['delete_target_on_ai_command'] ?? 1) === 1;
+        $deleteAdminCmd = (int) ($groupSettings['delete_admin_ai_command'] ?? 1) === 1;
+
+        // Strictly separate original target message ID from moderator command message ID
+        $safeTargetMsgId = ($targetMsgId > 0 && $targetMsgId !== $adminMsgId) ? $targetMsgId : 0;
+
+        // Execute approved moderation action using the EXACT issue timestamp from the admin message!
+        $executed = $this->executeAdminAction(
+            $chatId, $targetUserId, $targetName, $safeTargetMsgId, $actorId, $parsed, $issuedTimestamp, $deleteTargetDefault
+        );
+
+        // Delete moderator command message independently when enabled
+        if ($executed && $deleteAdminCmd && $adminMsgId > 0 && $adminMsgId !== $safeTargetMsgId) {
             $this->bot->deleteMessage($chatId, $adminMsgId);
         }
 
         $this->aiRepo->logModerationDecision(
             $chatId, 'admin_reply', $providerSlug, $modelId, $actorId, $targetUserId,
-            $targetMsgId, $parsed['action'], $executed ? $parsed['action'] : null,
+            $safeTargetMsgId, $parsed['action'], $executed ? $parsed['action'] : null,
             $parsed['confidence'], null, $executed ? 'executed' : 'rejected_policy', $parsed['reason'], $latencyMs
         );
 
@@ -199,7 +209,7 @@ final class ModerationEngine
     public function evaluateAutonomous(int $chatId, array $message): bool
     {
         $text = trim((string) ($message['text'] ?? $message['caption'] ?? ''));
-        if ($text === '' || mb_strlen($text, 'UTF-8') < 4) {
+        if ($text === '' || mb_strlen($text, 'UTF-8') < 2) {
             return false;
         }
 
@@ -303,18 +313,31 @@ final class ModerationEngine
     /**
      * @param array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float} $parsed
      */
-    private function executeAdminAction(int $chatId, int $targetUserId, string $targetName, int $targetMsgId, int $actorId, array $parsed, int $issuedTs): bool
-    {
+    private function executeAdminAction(
+        int $chatId,
+        int $targetUserId,
+        string $targetName,
+        int $targetMsgId,
+        int $actorId,
+        array $parsed,
+        int $issuedTs,
+        bool $deleteTargetDefault = true
+    ): bool {
         $action = $parsed['action'];
         $dur = $parsed['duration_seconds'];
         $reason = $parsed['reason'];
         $lang = $parsed['language'];
 
-        if (($parsed['delete_target'] || $action === 'delete') && $targetMsgId > 0) {
-            $this->moderation->deleteMessage($chatId, $targetMsgId, $actorId, 'ai_reply', $targetUserId, 'ai_reply');
+        $punitiveAction = in_array($action, ['mute', 'ban', 'kick', 'warn'], true) || str_starts_with($action, 'restrict_');
+        $shouldDeleteTarget = $action === 'delete' || $parsed['delete_target'] || ($punitiveAction && $deleteTargetDefault);
+
+        if ($shouldDeleteTarget && $targetMsgId > 0) {
+            $deleted = $this->moderation->deleteMessage($chatId, $targetMsgId, $actorId, 'ai_reply', $targetUserId, 'ai_reply');
             if ($action === 'delete') {
-                return true;
+                return $deleted;
             }
+        } elseif ($action === 'delete') {
+            return false;
         }
 
         return match ($action) {
@@ -357,12 +380,11 @@ final class ModerationEngine
     }
 
     /**
-     * Deterministic multilingual fallback parser when AI is unassigned, times out,
-     * or misses a clear moderation instruction (e.g. "مكتومه وافتح الكتم بعد 3 ساعات").
+     * Public pure helper so automated tests can verify multilingual natural-language command parsing.
      *
      * @return array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float, needs_clarification: bool, clarification_question: string}|null
      */
-    private function fallbackAdminCommandParser(string $text, string $fallbackLang): ?array
+    public static function parseAdminCommandText(string $text, string $fallbackLang = 'ar'): ?array
     {
         $l = mb_strtolower(trim($text), 'UTF-8');
         $lang = $fallbackLang;
@@ -379,18 +401,18 @@ final class ModerationEngine
         }
 
         $dur = DurationParser::parseToSeconds($text);
-        $deleteTarget = (bool) preg_match('/(delete|remove\s+msg|spam|احذف|امسح|حذف|borra|删除|удали)/iu', $l);
+        $deleteTarget = (bool) preg_match('/(delete|remove\s+(?:the\s+)?msg|remove\s+message|spam|احذف|احذفه|احذفها|امسح|امسحه|امسحها|حذف|حذفه|مسح\s+رسالته|borra|删除|удали)/iu', $l);
 
         $action = match (true) {
             (bool) preg_match('/(unmute|فك\s+الكتم|الغاء\s+الكتم|إلغاء\s+الكتم|ارفع\s+الكتم|desmutear|quitar\s+silencio|解禁|解除禁言|размут|снять\s+мут)/iu', $l)
                 && !preg_match('/(بعد|after|then|ثم|luego|后|через)/iu', $l) => 'unmute',
             (bool) preg_match('/(unban|فك\s+الحظر|الغاء\s+الحظر|إلغاء\s+الحظر|desbanear|解封|разбан)/iu', $l) => 'unban',
             (bool) preg_match('/(unwarn|مسح\s+التحذير|احذف\s+التحذير|فك\s+التحذير|quitar\s+advertencia|撤销警告|снять\s+варн)/iu', $l) => 'unwarn',
-            (bool) preg_match('/(mute|timeout|silence|كتم|مكتوم|مكتومه|اكتم|اكتمه|اسكت|اسكته|قيد|تقييد|silencia|mutear|禁言|заглуши|мут|замуть)/iu', $l) => 'mute',
-            (bool) preg_match('/(ban\b|banear|حظر|احظر|احظره|باند|封禁|забань|бан\b)/iu', $l) => 'ban',
-            (bool) preg_match('/(kick|remove\s+(this|him|her|user|member)|get\s+(him|her)\s+out|طرد|اطرد|اطرده|شيل|شيله|ازالة|إزالة|expulsa|踢出|кик|выгони)/iu', $l) => 'kick',
-            (bool) preg_match('/(warn|warning|تحذير|حذر|حذره|انذار|إنذار|انذره|advierte|警告|варн|пред\b|предупреди)/iu', $l) => 'warn',
-            (bool) preg_match('/(delete\s+(this|it|message)|remove\s+(this|it|message)|احذف\s*(هذه|الرسالة|رسالته)?|امسح\s*(هذه|الرسالة|رسالته)?|borra|删除|удали)/iu', $l) => 'delete',
+            (bool) preg_match('/(mute|timeout|silence|كتم|مكتوم|مكتومه|اكتم|اكتمه|اكتمها|اسكت|اسكته|قيد|قيده|تقييد|silencia|mutear|禁言|заглуши|мут|замуть)/iu', $l) => 'mute',
+            (bool) preg_match('/(ban\b|banear|حظر|احظر|احظره|احظرها|باند|封禁|забань|бан\b)/iu', $l) => 'ban',
+            (bool) preg_match('/(kick|remove\s+(this|him|her|user|member)|get\s+(him|her)\s+out|throw\s+(him|her)\s+out|طرد|اطرد|اطرده|اطردها|طلعه|طلعها|برا\s+الجروب|برا\s+المجموعة|اخرجه|أخرجه|شيل|شيله|ازالة|إزالة|expulsa|踢出|кик|выгони)/iu', $l) => 'kick',
+            (bool) preg_match('/(warn|warning|تحذير|حذر|حذره|حذرها|انذار|إنذار|انذره|أنذره|advierte|警告|варн|пред\b|предупреди)/iu', $l) => 'warn',
+            (bool) preg_match('/(delete\s*(this|it|message|his|her)?|remove\s+(this|it|message)|احذف\s*(هذه|الرسالة|رسالته|ها)?|امسح\s*(هذه|الرسالة|رسالته|ها)?|حذفه|مسح\s+رسالته|borra|删除|удали)/iu', $l) => 'delete',
             default => 'none',
         };
 
@@ -409,5 +431,13 @@ final class ModerationEngine
             'needs_clarification' => false,
             'clarification_question' => '',
         ];
+    }
+
+    /**
+     * @return array{action: string, duration_seconds: int, delete_target: bool, reason: string, language: string, confirmation: string, confidence: float, needs_clarification: bool, clarification_question: string}|null
+     */
+    private function fallbackAdminCommandParser(string $text, string $fallbackLang): ?array
+    {
+        return self::parseAdminCommandText($text, $fallbackLang);
     }
 }
